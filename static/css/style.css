@@ -1,0 +1,336 @@
+:root {
+    --background: #f5f7fa;
+    --border: #d8e0e8;
+    --danger: #721c24;
+    --muted: #687582;
+    --navy: #003366;
+    --navy-dark: #00264d;
+    --success: #155724;
+    --text: #27313b;
+    --white: #ffffff;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    background: var(--background);
+    color: var(--text);
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 14px;
+}
+
+.app-shell {
+    width: min(1180px, calc(100% - 32px));
+    min-height: 100vh;
+    margin: 0 auto;
+}
+
+header {
+    padding: 28px 0 20px;
+    border-bottom: 2px solid var(--navy);
+}
+
+header h1 {
+    margin: 0;
+    color: var(--navy);
+    font-size: 24px;
+    font-weight: 600;
+}
+
+header p {
+    margin: 7px 0 0;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 20px;
+    border-bottom: 1px solid var(--border);
+}
+
+nav a {
+    padding: 11px 15px;
+    border: 1px solid transparent;
+    border-bottom: none;
+    border-radius: 4px 4px 0 0;
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 13px;
+}
+
+nav a:hover,
+nav a.active {
+    background: var(--white);
+    color: var(--navy);
+}
+
+nav a.active {
+    border-color: var(--border);
+    font-weight: 600;
+}
+
+main {
+    padding: 24px 0 48px;
+}
+
+.card {
+    margin-bottom: 20px;
+    padding: 22px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--white);
+}
+
+.card h2 {
+    margin: 0 0 16px;
+    padding-bottom: 9px;
+    border-bottom: 1px solid var(--border);
+    color: var(--navy);
+    font-size: 16px;
+}
+
+.form-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+}
+
+.form-group.full-width {
+    grid-column: 1 / -1;
+}
+
+label {
+    display: block;
+    margin-bottom: 6px;
+    font-weight: 600;
+}
+
+input,
+select,
+textarea {
+    width: 100%;
+    padding: 9px 10px;
+    border: 1px solid #c8d0d8;
+    border-radius: 3px;
+    background: white;
+    color: var(--text);
+    font: inherit;
+}
+
+textarea {
+    min-height: 100px;
+    resize: vertical;
+}
+
+button {
+    padding: 9px 17px;
+    border: 1px solid var(--navy);
+    border-radius: 3px;
+    background: var(--navy);
+    color: white;
+    cursor: pointer;
+    font: inherit;
+}
+
+button:hover {
+    background: var(--navy-dark);
+}
+
+button:disabled {
+    border-color: #89949d;
+    background: #89949d;
+    cursor: not-allowed;
+}
+
+.button-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 9px;
+    margin-top: 18px;
+}
+
+.button-secondary {
+    border-color: #687582;
+    background: #687582;
+}
+
+.button-success {
+    border-color: #1a5c2e;
+    background: #1a5c2e;
+}
+
+.button-danger {
+    border-color: #721c24;
+    background: #721c24;
+}
+
+.button-small {
+    padding: 5px 10px;
+    font-size: 12px;
+}
+
+.message {
+    margin-top: 14px;
+    line-height: 1.5;
+}
+
+.message.success {
+    color: var(--success);
+}
+
+.message.error {
+    color: var(--danger);
+}
+
+.message.info {
+    color: #174f7a;
+}
+
+.muted {
+    color: var(--muted);
+}
+
+.notice {
+    padding: 12px 14px;
+    border-left: 3px solid var(--navy);
+    background: #eef4f9;
+    color: #40515f;
+    line-height: 1.5;
+}
+
+.progress-container {
+    display: none;
+    margin-top: 18px;
+}
+
+.progress-track {
+    height: 9px;
+    overflow: hidden;
+    border-radius: 2px;
+    background: #e3e7eb;
+}
+
+.progress-bar {
+    width: 0%;
+    height: 100%;
+    background: var(--navy);
+}
+
+.progress-label {
+    margin-top: 6px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.status {
+    display: inline-block;
+    padding: 3px 8px;
+    border-radius: 3px;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+}
+
+.status-queued {
+    background: #fff3cd;
+    color: #856404;
+}
+
+.status-processing {
+    background: #dcecfb;
+    color: #174f7a;
+}
+
+.status-done {
+    background: #d4edda;
+    color: #155724;
+}
+
+.status-failed,
+.status-rejected {
+    background: #f8d7da;
+    color: #721c24;
+}
+
+.table-wrapper {
+    width: 100%;
+    overflow-x: auto;
+}
+
+table {
+    width: 100%;
+    border-collapse: collapse;
+    min-width: 700px;
+}
+
+th,
+td {
+    padding: 10px;
+    border-bottom: 1px solid #e7ebef;
+    text-align: left;
+    vertical-align: middle;
+}
+
+th {
+    background: #f0f4f8;
+    color: var(--navy);
+    font-size: 11px;
+    text-transform: uppercase;
+}
+
+.job-id {
+    color: var(--muted);
+    font-family: monospace;
+    font-size: 11px;
+}
+
+.preview {
+    display: block;
+    width: 100%;
+    max-height: 600px;
+    object-fit: contain;
+    border: 1px solid var(--border);
+    background: #111;
+}
+
+.canvas-container {
+    position: relative;
+    width: 100%;
+    overflow: auto;
+    border: 1px solid var(--border);
+    background: #111;
+}
+
+.canvas-container canvas {
+    display: block;
+    max-width: 100%;
+}
+
+footer {
+    padding: 18px 0 28px;
+    border-top: 1px solid var(--border);
+    color: #89949d;
+    font-size: 12px;
+    text-align: center;
+}
+
+@media (max-width: 700px) {
+    .form-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .form-group.full-width {
+        grid-column: auto;
+    }
+
+    nav a {
+        flex: 1 1 auto;
+        text-align: center;
+    }
+}

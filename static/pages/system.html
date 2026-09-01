@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>System Status - TrackerMALT</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+
+<body>
+    <div class="app-shell">
+        <header>
+            <h1>TrackerMALT</h1>
+            <p>Traffic video analysis platform for collaborative university research</p>
+        </header>
+
+        <nav>
+            <a href="/analysis">Video Analysis</a>
+            <a href="/jobs-page">Jobs</a>
+            <a href="/results-page">Results</a>
+            <a href="/geotiff-page">GeoTIFF</a>
+            <a href="/crop-page">Crop</a>
+            <a href="/calibration-page">Calibration</a>
+            <a href="/geometry-page">Geometry</a>
+            <a href="/intersections-page">Intersections</a>
+            <a class="active" href="/system-page">System Status</a>
+        </nav>
+
+        <main>
+            <div class="card">
+                <h2>System Status</h2>
+
+                <div id="systemMessage" class="message">
+                    Checking services...
+                </div>
+
+                <div class="button-row">
+                    <button id="refreshSystemButton" class="button-secondary" type="button">
+                        Refresh Status
+                    </button>
+                </div>
+            </div>
+
+            <div class="card">
+                <h2>Current Services</h2>
+
+                <div class="table-wrapper">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Service</th>
+                                <th>Purpose</th>
+                                <th>Status</th>
+                            </tr>
+                        </thead>
+
+                        <tbody>
+                            <tr>
+                                <td>FastAPI</td>
+                                <td>Website and API</td>
+                                <td id="apiStatus">Checking</td>
+                            </tr>
+
+                            <tr>
+                                <td>RabbitMQ</td>
+                                <td>Video processing queue</td>
+                                <td id="rabbitStatus">Checking</td>
+                            </tr>
+
+                            <tr>
+                                <td>ClickHouse</td>
+                                <td>Tracking data storage</td>
+                                <td id="clickhouseStatus">Not checked</td>
+                            </tr>
+
+                            <tr>
+                                <td>TrackerMALT Worker</td>
+                                <td>YOLO video processing</td>
+                                <td id="trackerStatus">Not checked</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="card">
+                <h2>System Information</h2>
+
+                <div class="table-wrapper">
+                    <table>
+                        <tbody>
+                            <tr>
+                                <td>API endpoint</td>
+                                <td>/health</td>
+                            </tr>
+
+                            <tr>
+                                <td>Input queue</td>
+                                <td>video_filename2</td>
+                            </tr>
+
+                            <tr>
+                                <td>Log queue</td>
+                                <td>logs</td>
+                            </tr>
+
+                            <tr>
+                                <td>ClickHouse database</td>
+                                <td>trajectories</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </main>
+
+        <footer>
+            TrackerMALT collaborative research platform
+        </footer>
+    </div>
+
+    <script src="/static/js/common.js"></script>
+    <script src="/static/js/system.js"></script>
+</body>
+
+</html>

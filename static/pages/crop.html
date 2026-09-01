@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Crop Orthophoto - TrackerMALT</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+
+    <style>
+        .crop-canvas-wrapper {
+            width: 100%;
+            max-height: 750px;
+            overflow: auto;
+            border: 1px solid #d8e0e8;
+            background: #111;
+        }
+
+        #cropCanvas {
+            display: block;
+            max-width: 100%;
+            cursor: crosshair;
+        }
+
+        .crop-instructions {
+            margin-bottom: 14px;
+            color: #687582;
+            line-height: 1.5;
+        }
+
+        .selection-info {
+            min-height: 22px;
+            margin-top: 10px;
+            color: #687582;
+            font-size: 13px;
+        }
+
+        .crop-preview-card {
+            display: none;
+        }
+
+        #cropDownload {
+            margin-top: 14px;
+        }
+
+        #cropDownload a {
+            display: inline-block;
+            padding: 9px 17px;
+            border: 1px solid #1a5c2e;
+            border-radius: 3px;
+            background: #1a5c2e;
+            color: white;
+            text-decoration: none;
+        }
+
+        #cropDownload a:hover {
+            background: #14431f;
+        }
+    </style>
+</head>
+
+<body>
+<div class="app-shell">
+    <header>
+        <h1>TrackerMALT</h1>
+        <p>
+            Traffic video analysis platform for collaborative university research
+        </p>
+    </header>
+
+    <nav>
+        <a href="/analysis">Video Analysis</a>
+        <a href="/jobs-page">Jobs</a>
+        <a href="/results-page">Results</a>
+        <a href="/geotiff-page">GeoTIFF</a>
+        <a class="active" href="/crop-page">Crop</a>
+        <a href="/calibration-page">Calibration</a>
+        <a href="/geometry-page">Geometry</a>
+        <a href="/intersections-page">Intersections</a>
+        <a href="/system-page">System Status</a>
+    </nav>
+
+    <main>
+        <div class="card">
+            <h2>Load Orthophoto</h2>
+
+            <p class="crop-instructions">
+                Upload a GeoTIFF to create an efficient browser preview.
+                After the preview loads, click two opposite corners to define
+                the crop rectangle.
+            </p>
+
+            <form id="loadCropForm">
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label for="sourceTiff">
+                            Source GeoTIFF
+                        </label>
+
+                        <input
+                            id="sourceTiff"
+                            name="source_file"
+                            type="file"
+                            accept=".tif,.tiff"
+                            required
+                        >
+                    </div>
+
+                    <div class="form-group">
+                        <label for="intersectionId">
+                            Intersection ID
+                        </label>
+
+                        <input
+                            id="intersectionId"
+                            name="intersection_id"
+                            type="text"
+                            placeholder="Example: 1"
+                            required
+                        >
+                    </div>
+
+                    <div class="form-group">
+                        <label for="outputFilename">
+                            Output TIFF
+                        </label>
+
+                        <input
+                            id="outputFilename"
+                            name="output_filename"
+                            type="text"
+                            value="cropped.tif"
+                            required
+                        >
+                    </div>
+                </div>
+
+                <div class="button-row">
+                    <button
+                        id="loadCropButton"
+                        type="submit"
+                    >
+                        Load GeoTIFF
+                    </button>
+                </div>
+            </form>
+
+            <div
+                id="loadProgressContainer"
+                class="progress-container"
+                aria-live="polite"
+            >
+                <div class="progress-track">
+                    <div
+                        id="loadProgressBar"
+                        class="progress-bar"
+                    ></div>
+                </div>
+
+                <div
+                    id="loadProgressLabel"
+                    class="progress-label"
+                >
+                    Preparing preview
+                </div>
+            </div>
+
+            <div
+                id="loadMessage"
+                class="message"
+                role="status"
+                aria-live="polite"
+            ></div>
+        </div>
+
+        <div
+            id="cropPreviewCard"
+            class="card crop-preview-card"
+        >
+            <h2>Select Crop Area</h2>
+
+            <p class="crop-instructions">
+                Click one corner of the crop area, then click the opposite
+                corner. The selected rectangle will be displayed.
+            </p>
+
+            <div class="crop-canvas-wrapper">
+                <canvas
+                    id="cropCanvas"
+                    aria-label="Orthophoto crop selection"
+                ></canvas>
+            </div>
+
+            <div
+                id="selectionInfo"
+                class="selection-info"
+            >
+                No crop selected.
+            </div>
+
+            <div class="button-row">
+                <button
+                    id="resetCropButton"
+                    class="button-secondary"
+                    type="button"
+                >
+                    Reset Selection
+                </button>
+
+                <button
+                    id="saveCropButton"
+                    class="button-success"
+                    type="button"
+                    disabled
+                >
+                    Save Crop
+                </button>
+            </div>
+
+            <div
+                id="saveProgressContainer"
+                class="progress-container"
+                aria-live="polite"
+            >
+                <div class="progress-track">
+                    <div
+                        id="saveProgressBar"
+                        class="progress-bar"
+                    ></div>
+                </div>
+
+                <div
+                    id="saveProgressLabel"
+                    class="progress-label"
+                >
+                    Preparing crop
+                </div>
+            </div>
+
+            <div
+                id="cropMessage"
+                class="message"
+                role="status"
+                aria-live="polite"
+            ></div>
+
+            <div
+                id="cropDownload"
+                class="message"
+                role="status"
+                aria-live="polite"
+            ></div>
+        </div>
+    </main>
+
+    <footer>
+        TrackerMALT collaborative research platform
+    </footer>
+</div>
+
+<script src="/static/js/common.js"></script>
+<script src="/static/js/crop.js"></script>
+</body>
+</html>

@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Intersection Geometry - TrackerMALT</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+
+    <style>
+        .geometry-layout {
+            display: grid;
+            grid-template-columns: 280px minmax(0, 1fr);
+            gap: 14px;
+            align-items: start;
+        }
+
+        .geometry-sidebar {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .geometry-canvas-wrapper {
+            width: 100%;
+            overflow: auto;
+            border: 1px solid #d8e0e8;
+            background: #111;
+            min-height: 400px;
+        }
+
+        #geometryCanvas {
+            display: none;
+            cursor: crosshair;
+        }
+
+        .geometry-canvas-placeholder {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 400px;
+            color: #687582;
+            font-size: 13px;
+            text-align: center;
+            padding: 24px;
+        }
+
+        .geometry-preview-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 10px;
+        }
+
+        .geometry-preview-header h2 {
+            margin: 0;
+            padding: 0;
+            border: 0;
+            font-size: 14px;
+        }
+
+        .geometry-status {
+            color: #687582;
+            font-size: 12px;
+        }
+
+        .geometry-instructions {
+            margin: 0 0 10px;
+            color: #687582;
+            font-size: 12px;
+            line-height: 1.5;
+        }
+
+        .geometry-mode-row {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 6px;
+            margin-bottom: 8px;
+        }
+
+        .geometry-mode-row button {
+            padding: 7px 6px;
+            font-size: 12px;
+            border: 1px solid #c8d0d8;
+            background: white;
+            color: #40515f;
+        }
+
+        .geometry-mode-row button.active {
+            border-color: #003366;
+            background: #003366;
+            color: white;
+        }
+
+        .geometry-point-group {
+            margin-bottom: 8px;
+        }
+
+        .geometry-point-group label {
+            display: block;
+            margin-bottom: 4px;
+            font-weight: 600;
+            font-size: 12px;
+        }
+
+        .stopbar-label {
+            color: #c0392b;
+        }
+
+        .divider-label {
+            color: #225ea8;
+        }
+
+        .geometry-point-list {
+            min-height: 44px;
+            max-height: 80px;
+            overflow-y: auto;
+            padding: 5px 7px;
+            border: 1px solid #d8e0e8;
+            border-radius: 3px;
+            background: #fafbfc;
+            font-family: monospace;
+            font-size: 11px;
+            color: #40515f;
+        }
+
+        .legend-row {
+            display: flex;
+            gap: 14px;
+            margin-top: 10px;
+        }
+
+        .legend-item {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 12px;
+            color: #687582;
+        }
+
+        .legend-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            flex-shrink: 0;
+        }
+
+        .stopbar-dot { background: #c0392b; }
+        .divider-dot { background: #225ea8; }
+
+        .card {
+            padding: 14px;
+            margin-bottom: 12px;
+        }
+
+        .card h2 {
+            font-size: 14px;
+            margin-bottom: 10px;
+            padding-bottom: 6px;
+        }
+
+        .form-group {
+            margin-bottom: 8px;
+        }
+
+        label {
+            font-size: 12px;
+            margin-bottom: 4px;
+        }
+
+        input,
+        select,
+        textarea {
+            padding: 6px 8px;
+            font-size: 12px;
+        }
+
+        button {
+            padding: 7px 14px;
+            font-size: 12px;
+        }
+
+        .button-row {
+            margin-top: 8px;
+            gap: 6px;
+        }
+
+        @media (max-width: 900px) {
+            .geometry-layout {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+
+<body>
+<div class="app-shell">
+    <header>
+        <h1>TrackerMALT</h1>
+        <p>
+            Traffic video analysis platform for collaborative university research
+        </p>
+    </header>
+
+    <nav>
+        <a href="/analysis">Video Analysis</a>
+        <a href="/jobs-page">Jobs</a>
+        <a href="/results-page">Results</a>
+        <a href="/geotiff-page">GeoTIFF</a>
+        <a href="/crop-page">Crop</a>
+        <a href="/calibration-page">Calibration</a>
+        <a class="active" href="/geometry-page">Geometry</a>
+        <a href="/intersections-page">Intersections</a>
+        <a href="/system-page">System Status</a>
+    </nav>
+
+    <main>
+        <div class="geometry-layout">
+
+            <aside class="geometry-sidebar">
+
+                <div class="card">
+                    <h2>Configuration</h2>
+
+                    <div class="form-group">
+                        <label for="geometryIntersectionId">
+                            Intersection ID
+                        </label>
+                        <input
+                            id="geometryIntersectionId"
+                            type="text"
+                            placeholder="Example: 1"
+                            value="1"
+                        >
+                    </div>
+
+                    <div class="form-group">
+                        <label for="geometryApproachId">
+                            Approach ID
+                        </label>
+                        <input
+                            id="geometryApproachId"
+                            type="text"
+                            value="toward_cam_main"
+                        >
+                    </div>
+
+                    <div class="form-group">
+                        <label for="geometrySourceFile">
+                            Orthophoto GeoTIFF
+                        </label>
+                        <input
+                            id="geometrySourceFile"
+                            type="file"
+                            accept=".tif,.tiff"
+                        >
+                    </div>
+
+                    <div class="button-row">
+                        <button
+                            id="loadGeometryImageButton"
+                            type="button"
+                        >
+                            Load Orthophoto
+                        </button>
+                    </div>
+
+                    <div
+                        id="loadProgressContainer"
+                        class="progress-container"
+                        aria-live="polite"
+                    >
+                        <div class="progress-track">
+                            <div
+                                id="loadProgressBar"
+                                class="progress-bar"
+                            ></div>
+                        </div>
+                        <div
+                            id="loadProgressLabel"
+                            class="progress-label"
+                        >
+                            Preparing preview
+                        </div>
+                    </div>
+
+                    <div
+                        id="geometryLoadMessage"
+                        class="message"
+                        role="status"
+                        aria-live="polite"
+                    ></div>
+                </div>
+
+                <div class="card">
+                    <h2>Drawing Tools</h2>
+
+                    <div class="geometry-mode-row">
+                        <button
+                            id="stopbarModeButton"
+                            type="button"
+                            class="active"
+                        >
+                            Stop Bar
+                        </button>
+
+                        <button
+                            id="dividerModeButton"
+                            type="button"
+                        >
+                            Divider Line
+                        </button>
+                    </div>
+
+                    <div class="button-row" style="margin-top:0; margin-bottom:10px;">
+                        <button
+                            id="undoGeometryPointButton"
+                            class="button-secondary"
+                            type="button"
+                        >
+                            Undo Point
+                        </button>
+
+                        <button
+                            id="clearGeometryButton"
+                            class="button-secondary"
+                            type="button"
+                        >
+                            Clear All
+                        </button>
+                    </div>
+
+                    <div class="geometry-point-group">
+                        <label class="stopbar-label">
+                            Stop Bar Points
+                        </label>
+                        <div
+                            id="stopbarPointList"
+                            class="geometry-point-list"
+                        >
+                            No points selected.
+                        </div>
+                    </div>
+
+                    <div class="geometry-point-group">
+                        <label class="divider-label">
+                            Divider Line Points
+                        </label>
+                        <div
+                            id="dividerPointList"
+                            class="geometry-point-list"
+                        >
+                            No points selected.
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <h2>Save Geometry</h2>
+
+                    <div class="form-group">
+                        <label for="geometryNote">
+                            Note
+                        </label>
+                        <textarea
+                            id="geometryNote"
+                            placeholder="Optional configuration note"
+                            style="min-height: 60px;"
+                        ></textarea>
+                    </div>
+
+                    <div class="button-row">
+                        <button
+                            id="loadGeometryButton"
+                            class="button-secondary"
+                            type="button"
+                        >
+                            Load Saved
+                        </button>
+
+                        <button
+                            id="saveGeometryButton"
+                            class="button-success"
+                            type="button"
+                            disabled
+                        >
+                            Save Geometry
+                        </button>
+                    </div>
+
+                    <div
+                        id="geometryMessage"
+                        class="message"
+                        role="status"
+                        aria-live="polite"
+                    ></div>
+                </div>
+
+            </aside>
+
+            <section class="card">
+                <div class="geometry-preview-header">
+                    <h2>Orthophoto</h2>
+                    <span
+                        id="geometryStatus"
+                        class="geometry-status"
+                    >
+                        No image loaded
+                    </span>
+                </div>
+
+                <p class="geometry-instructions">
+                    Select Stop Bar or Divider Line mode, then click exactly
+                    two points on the orthophoto. Stop-bar points are shown
+                    in red and divider-line points in blue [2][3].
+                </p>
+
+                <div class="geometry-canvas-wrapper">
+                    <div
+                        id="geometryCanvasPlaceholder"
+                        class="geometry-canvas-placeholder"
+                    >
+                        Load an orthophoto to begin
+                    </div>
+
+                    <canvas
+                        id="geometryCanvas"
+                        aria-label="Intersection geometry canvas"
+                    ></canvas>
+                </div>
+
+                <div class="legend-row">
+                    <div class="legend-item">
+                        <span class="legend-dot stopbar-dot"></span>
+                        Stop bar
+                    </div>
+
+                    <div class="legend-item">
+                        <span class="legend-dot divider-dot"></span>
+                        Divider line
+                    </div>
+                </div>
+            </section>
+
+        </div>
+    </main>
+
+    <footer>
+        TrackerMALT collaborative research platform
+    </footer>
+</div>
+
+<script src="/static/js/common.js"></script>
+<script src="/static/js/geometry.js"></script>
+</body>
+</html>

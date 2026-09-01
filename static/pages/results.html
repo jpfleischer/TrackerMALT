@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Results - TrackerMALT</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+
+<body>
+    <div class="app-shell">
+        <header>
+            <h1>TrackerMALT</h1>
+            <p>Traffic video analysis platform for collaborative university research</p>
+        </header>
+
+        <nav>
+            <a href="/analysis">Video Analysis</a>
+            <a href="/jobs-page">Jobs</a>
+            <a class="active" href="/results-page">Results</a>
+            <a href="/geotiff-page">GeoTIFF</a>
+            <a href="/crop-page">Crop</a>
+            <a href="/calibration-page">Calibration</a>
+            <a href="/geometry-page">Geometry</a>
+            <a href="/intersections-page">Intersections</a>
+            <a href="/system-page">System Status</a>
+        </nav>
+
+        <main>
+            <div class="card">
+                <h2>Tracking Results</h2>
+
+                <label for="resultVideoName">Video Filename</label>
+                <input id="resultVideoName" type="text" placeholder="Example: hiv00454.mp4">
+
+                <div class="button-row">
+                    <button id="checkResultButton">
+                        Check Database
+                    </button>
+
+                    <button id="downloadResultButton" class="button-success" disabled>
+                        Download CSV
+                    </button>
+                </div>
+
+                <div id="resultMessage" class="message"></div>
+            </div>
+
+            <div class="card">
+                <h2>Completed Jobs</h2>
+                <div id="completedJobsTable">
+                    <p class="muted">Loading results...</p>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script src="/static/js/common.js"></script>
+    <script src="/static/js/results.js"></script>
+</body>
+
+</html>

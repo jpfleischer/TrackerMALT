@@ -1,0 +1,1104 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TrackerMALT</title>
+
+    <style>
+        :root {
+            --navy: #003366;
+            --navy-dark: #00264d;
+            --border: #d9e0e7;
+            --background: #f5f7fa;
+            --text: #27313b;
+            --muted: #687582;
+            --success: #1a5c2e;
+            --warning-bg: #fff3cd;
+            --warning-text: #856404;
+            --error-bg: #f8d7da;
+            --error-text: #721c24;
+            --info-bg: #dcecfb;
+            --info-text: #174f7a;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            background: var(--background);
+            color: var(--text);
+            font-family: Arial, Helvetica, sans-serif;
+            font-size: 14px;
+        }
+
+        .app-shell {
+            width: min(1180px, calc(100% - 32px));
+            margin: 0 auto;
+            min-height: 100vh;
+        }
+
+        header {
+            padding: 28px 0 20px;
+            border-bottom: 2px solid var(--navy);
+        }
+
+        header h1 {
+            margin: 0;
+            color: var(--navy);
+            font-size: 24px;
+            font-weight: 600;
+        }
+
+        header p {
+            margin: 7px 0 0;
+            color: var(--muted);
+            font-size: 13px;
+        }
+
+        .tabs {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0;
+            margin-top: 24px;
+            border-bottom: 1px solid var(--border);
+        }
+
+        .tab-button {
+            border: 1px solid transparent;
+            border-bottom: none;
+            border-radius: 4px 4px 0 0;
+            background: transparent;
+            color: var(--muted);
+            cursor: pointer;
+            padding: 11px 17px;
+            font-size: 13px;
+        }
+
+        .tab-button:hover {
+            color: var(--navy);
+            background: #edf2f7;
+        }
+
+        .tab-button.active {
+            border-color: var(--border);
+            background: white;
+            color: var(--navy);
+            font-weight: 600;
+        }
+
+        .tab-panel {
+            display: none;
+            padding: 24px 0 48px;
+        }
+
+        .tab-panel.active {
+            display: block;
+        }
+
+        .card {
+            margin-bottom: 20px;
+            padding: 22px;
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            background: white;
+        }
+
+        .card h2 {
+            margin: 0 0 16px;
+            padding-bottom: 9px;
+            border-bottom: 1px solid var(--border);
+            color: var(--navy);
+            font-size: 16px;
+            font-weight: 600;
+        }
+
+        .card h3 {
+            margin: 20px 0 10px;
+            color: var(--navy);
+            font-size: 14px;
+        }
+
+        .form-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 16px;
+        }
+
+        .form-group {
+            min-width: 0;
+        }
+
+        .form-group.full-width {
+            grid-column: 1 / -1;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 6px;
+            color: var(--text);
+            font-size: 13px;
+            font-weight: 600;
+        }
+
+        input[type="text"],
+        input[type="number"],
+        input[type="file"],
+        select,
+        textarea {
+            width: 100%;
+            padding: 9px 10px;
+            border: 1px solid #c8d0d8;
+            border-radius: 3px;
+            background: white;
+            color: var(--text);
+            font: inherit;
+        }
+
+        textarea {
+            min-height: 90px;
+            resize: vertical;
+        }
+
+        input:focus,
+        select:focus,
+        textarea:focus {
+            outline: 2px solid #b7d1e8;
+            border-color: var(--navy);
+        }
+
+        .button-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 9px;
+            margin-top: 18px;
+        }
+
+        button {
+            border: 1px solid var(--navy);
+            border-radius: 3px;
+            background: var(--navy);
+            color: white;
+            cursor: pointer;
+            padding: 9px 17px;
+            font: inherit;
+        }
+
+        button:hover {
+            background: var(--navy-dark);
+        }
+
+        button:disabled {
+            background: #8b969f;
+            border-color: #8b969f;
+            cursor: not-allowed;
+        }
+
+        .button-secondary {
+            border-color: #687582;
+            background: #687582;
+        }
+
+        .button-secondary:hover {
+            background: #4f5b65;
+        }
+
+        .button-success {
+            border-color: var(--success);
+            background: var(--success);
+        }
+
+        .button-success:hover {
+            background: #14431f;
+        }
+
+        .button-small {
+            padding: 5px 10px;
+            font-size: 12px;
+        }
+
+        .progress-container {
+            display: none;
+            margin-top: 18px;
+        }
+
+        .progress-track {
+            width: 100%;
+            height: 9px;
+            overflow: hidden;
+            border-radius: 2px;
+            background: #e3e7eb;
+        }
+
+        .progress-bar {
+            width: 0%;
+            height: 100%;
+            background: var(--navy);
+            transition: width 0.2s;
+        }
+
+        .progress-label {
+            margin-top: 6px;
+            color: var(--muted);
+            font-size: 12px;
+        }
+
+        .message {
+            margin-top: 14px;
+            line-height: 1.5;
+        }
+
+        .message.success {
+            color: var(--success);
+        }
+
+        .message.error {
+            color: var(--error-text);
+        }
+
+        .message.info {
+            color: var(--info-text);
+        }
+
+        .status-detail p {
+            margin: 7px 0;
+        }
+
+        .status-detail strong {
+            color: var(--navy);
+        }
+
+        .status-badge {
+            display: inline-block;
+            padding: 3px 8px;
+            border-radius: 3px;
+            font-size: 11px;
+            font-weight: 600;
+            letter-spacing: 0.03em;
+            text-transform: uppercase;
+        }
+
+        .status-queued {
+            background: var(--warning-bg);
+            color: var(--warning-text);
+        }
+
+        .status-processing {
+            background: var(--info-bg);
+            color: var(--info-text);
+        }
+
+        .status-done {
+            background: #d4edda;
+            color: #155724;
+        }
+
+        .status-failed,
+        .status-rejected {
+            background: var(--error-bg);
+            color: var(--error-text);
+        }
+
+        .table-wrapper {
+            width: 100%;
+            overflow-x: auto;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            min-width: 720px;
+        }
+
+        th,
+        td {
+            padding: 10px;
+            border-bottom: 1px solid #e7ebef;
+            text-align: left;
+            vertical-align: middle;
+        }
+
+        th {
+            background: #f0f4f8;
+            color: var(--navy);
+            font-size: 11px;
+            font-weight: 600;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+        }
+
+        td {
+            font-size: 13px;
+        }
+
+        .job-id {
+            color: var(--muted);
+            font-family: monospace;
+            font-size: 11px;
+        }
+
+        .muted {
+            color: var(--muted);
+        }
+
+        .notice {
+            padding: 12px 14px;
+            border-left: 3px solid var(--navy);
+            background: #eef4f9;
+            color: #40515f;
+            line-height: 1.5;
+        }
+
+        .system-grid {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 12px;
+        }
+
+        .system-item {
+            padding: 15px;
+            border: 1px solid var(--border);
+            background: #fafbfc;
+        }
+
+        .system-item strong {
+            display: block;
+            margin-bottom: 7px;
+            color: var(--navy);
+        }
+
+        .system-status {
+            color: var(--muted);
+        }
+
+        footer {
+            padding: 18px 0 28px;
+            border-top: 1px solid var(--border);
+            color: #89949d;
+            font-size: 12px;
+            text-align: center;
+        }
+
+        @media (max-width: 720px) {
+            .app-shell {
+                width: min(100% - 20px, 1180px);
+            }
+
+            .form-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .form-group.full-width {
+                grid-column: auto;
+            }
+
+            .system-grid {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+
+            .tab-button {
+                flex: 1 1 auto;
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <div class="app-shell">
+        <header>
+            <h1>TrackerMALT</h1>
+            <p>Traffic video analysis platform for collaborative university research</p>
+        </header>
+
+        <nav class="tabs" aria-label="Application sections">
+            <button class="tab-button active" data-tab="analysis">Video Analysis</button>
+            <button class="tab-button" data-tab="jobs">Jobs</button>
+            <button class="tab-button" data-tab="results">Results</button>
+            <button class="tab-button" data-tab="intersections">Intersections</button>
+            <button class="tab-button" data-tab="geometry">Geometry</button>
+            <button class="tab-button" data-tab="system">System Status</button>
+        </nav>
+
+        <main>
+            <section id="analysis" class="tab-panel active">
+                <div class="card">
+                    <h2>Submit Video for Analysis</h2>
+
+                    <form id="uploadForm">
+                        <div class="form-grid">
+                            <div class="form-group">
+                                <label for="intersection_id">Intersection ID</label>
+                                <input type="text" id="intersection_id" name="intersection_id" placeholder="Example: 1">
+                            </div>
+
+                            <div class="form-group">
+                                <label for="videoFile">Video File</label>
+                                <input type="file" id="videoFile" name="file" accept=".mp4,.avi,.mov,.mkv" required>
+                            </div>
+                        </div>
+
+                        <div class="button-row">
+                            <button type="submit" id="uploadBtn">Submit Video</button>
+                        </div>
+                    </form>
+
+                    <div id="progressContainer" class="progress-container">
+                        <div class="progress-track">
+                            <div id="progressBar" class="progress-bar"></div>
+                        </div>
+                        <div id="progressLabel" class="progress-label"></div>
+                    </div>
+
+                    <div id="uploadMessage" class="message"></div>
+                </div>
+
+                <div id="currentJobCard" class="card" style="display: none;">
+                    <h2>Current Job</h2>
+                    <div id="currentJobStatus" class="status-detail"></div>
+                </div>
+
+                <div class="card">
+                    <h2>Process Overview</h2>
+                    <div class="notice">
+                        Submitted videos are stored on the processing server, placed in the analysis queue, and
+                        processed by the TrackerMALT backend. Results become available in the Results tab after
+                        processing is complete.
+                    </div>
+                </div>
+            </section>
+
+            <section id="jobs" class="tab-panel">
+                <div class="card">
+                    <h2>Job History</h2>
+
+                    <div class="button-row" style="margin-top: 0; margin-bottom: 16px;">
+                        <button id="refreshJobsButton" class="button-secondary">Refresh Jobs</button>
+                    </div>
+
+                    <div id="jobsTable">
+                        <p class="muted">No jobs available.</p>
+                    </div>
+                </div>
+            </section>
+
+            <section id="results" class="tab-panel">
+                <div class="card">
+                    <h2>Results</h2>
+
+                    <div class="form-grid">
+                        <div class="form-group">
+                            <label for="resultVideoName">Video Filename</label>
+                            <input type="text" id="resultVideoName" placeholder="Example: hiv00454.mp4">
+                        </div>
+                    </div>
+
+                    <div class="button-row">
+                        <button id="checkResultButton">Check Database</button>
+                        <button id="downloadResultButton" class="button-success" disabled>
+                            Download CSV
+                        </button>
+                    </div>
+
+                    <div id="resultMessage" class="message"></div>
+                </div>
+
+                <div class="card">
+                    <h2>Completed Jobs</h2>
+                    <div id="completedJobsTable">
+                        <p class="muted">No completed jobs available.</p>
+                    </div>
+                </div>
+            </section>
+
+            <section id="intersections" class="tab-panel">
+                <div class="card">
+                    <h2>Intersections</h2>
+
+                    <div class="notice">
+                        This section is reserved for intersection configuration. The processing backend currently uses
+                        intersection-specific orthophotos and homography settings. The management API will be added
+                        without changing the video-processing workflow.
+                    </div>
+
+                    <div class="button-row">
+                        <button id="loadIntersectionsButton" class="button-secondary">
+                            Load Intersections
+                        </button>
+                    </div>
+
+                    <div id="intersectionsContent" class="message">
+                        Intersection management is not connected yet.
+                    </div>
+                </div>
+            </section>
+
+            <section id="geometry" class="tab-panel">
+                <div class="card">
+                    <h2>Geometry and Calibration</h2>
+
+                    <div class="notice">
+                        Geometry configuration will provide browser-based access to orthophotos, approach filters, stop
+                        bars, divider lines, and homography settings. The existing calibration workflow uses ClickHouse
+                        configuration and orthophoto data [2].
+                    </div>
+
+                    <div class="form-grid" style="margin-top: 18px;">
+                        <div class="form-group">
+                            <label for="geometryIntersectionId">Intersection ID</label>
+                            <input type="text" id="geometryIntersectionId" placeholder="Example: 1" disabled>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="geometryApproachId">Approach ID</label>
+                            <input type="text" id="geometryApproachId" placeholder="Example: toward_cam_main" disabled>
+                        </div>
+
+                        <div class="form-group full-width">
+                            <label for="geometryNote">Configuration Note</label>
+                            <textarea id="geometryNote"
+                                placeholder="Geometry configuration will be enabled when the backend routes are added."
+                                disabled></textarea>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <section id="system" class="tab-panel">
+                <div class="card">
+                    <h2>System Status</h2>
+
+                    <div class="system-grid">
+                        <div class="system-item">
+                            <strong>API</strong>
+                            <span id="apiStatus" class="system-status">Checking...</span>
+                        </div>
+
+                        <div class="system-item">
+                            <strong>RabbitMQ</strong>
+                            <span id="rabbitStatus" class="system-status">Checking...</span>
+                        </div>
+
+                        <div class="system-item">
+                            <strong>ClickHouse</strong>
+                            <span id="clickhouseStatus" class="system-status">Not checked</span>
+                        </div>
+
+                        <div class="system-item">
+                            <strong>Tracker</strong>
+                            <span id="trackerStatus" class="system-status">Not checked</span>
+                        </div>
+                    </div>
+
+                    <div class="button-row">
+                        <button id="refreshSystemButton" class="button-secondary">
+                            Refresh Status
+                        </button>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <h2>Configuration</h2>
+                    <div class="notice">
+                        ClickHouse is used for tracking data and duplicate-processing checks. RabbitMQ connects
+                        submitted videos to the TrackerMALT processing worker [1].
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <footer>
+            TrackerMALT collaborative research platform
+        </footer>
+    </div>
+
+    <script>
+        let currentJobId = null;
+        let currentJobPoller = null;
+        let latestJobs = [];
+
+        function escapeHtml(value) {
+            return String(value ?? "")
+                .replaceAll("&", "&amp;")
+                .replaceAll("<", "&lt;")
+                .replaceAll(">", "&gt;")
+                .replaceAll('"', "&quot;")
+                .replaceAll("'", "&#039;");
+        }
+
+        function activateTab(tabName) {
+            document.querySelectorAll(".tab-button").forEach((button) => {
+                button.classList.toggle(
+                    "active",
+                    button.dataset.tab === tabName
+                );
+            });
+
+            document.querySelectorAll(".tab-panel").forEach((panel) => {
+                panel.classList.toggle(
+                    "active",
+                    panel.id === tabName
+                );
+            });
+
+            if (tabName === "jobs" || tabName === "results") {
+                loadJobs();
+            }
+
+            if (tabName === "system") {
+                refreshSystemStatus();
+            }
+        }
+
+        document.querySelectorAll(".tab-button").forEach((button) => {
+            button.addEventListener("click", () => {
+                activateTab(button.dataset.tab);
+            });
+        });
+
+        function setMessage(element, text, type = "") {
+            element.textContent = text;
+            element.className = `message ${type}`;
+        }
+
+        function statusBadge(status) {
+            const safeStatus = escapeHtml(status || "unknown");
+            return `<span class="status-badge status-${safeStatus}">${safeStatus}</span>`;
+        }
+
+        function renderCurrentJob(jobId, job) {
+            const container = document.getElementById("currentJobStatus");
+
+            container.innerHTML = `
+                <p><strong>Job ID:</strong> <span class="job-id">${escapeHtml(jobId)}</span></p>
+                <p><strong>File:</strong> ${escapeHtml(job.filename)}</p>
+                <p><strong>Submitted:</strong> ${escapeHtml(job.submitted_at)}</p>
+                <p><strong>Status:</strong> ${statusBadge(job.status)}</p>
+                <p><strong>Message:</strong> ${escapeHtml(job.message)}</p>
+                ${job.status === "done" || job.status === "rejected"
+                    ? `
+                            <div class="button-row">
+                                <a href="/download/csv/${encodeURIComponent(jobId)}">
+                                    <button class="button-success">Download CSV</button>
+                                </a>
+                            </div>
+                          `
+                    : ""
+                }
+            `;
+        }
+
+        function pollJobStatus(jobId) {
+            if (currentJobPoller) {
+                clearInterval(currentJobPoller);
+            }
+
+            const card = document.getElementById("currentJobCard");
+            card.style.display = "block";
+
+            async function update() {
+                try {
+                    const response = await fetch(
+                        `/status/${encodeURIComponent(jobId)}`
+                    );
+
+                    if (!response.ok) {
+                        throw new Error("Unable to retrieve job status.");
+                    }
+
+                    const job = await response.json();
+                    renderCurrentJob(jobId, job);
+                    await loadJobs();
+
+                    if (
+                        ["done", "failed", "rejected"].includes(job.status)
+                    ) {
+                        clearInterval(currentJobPoller);
+                        currentJobPoller = null;
+                    }
+                } catch (error) {
+                    document.getElementById("currentJobStatus").textContent =
+                        error.message;
+                }
+            }
+
+            update();
+            currentJobPoller = setInterval(update, 3000);
+        }
+
+        document
+            .getElementById("uploadForm")
+            .addEventListener("submit", (event) => {
+                event.preventDefault();
+
+                const file = document.getElementById("videoFile").files[0];
+                const intersectionId =
+                    document.getElementById("intersection_id").value.trim();
+
+                if (!file) {
+                    setMessage(
+                        document.getElementById("uploadMessage"),
+                        "Select a video file before submitting.",
+                        "error"
+                    );
+                    return;
+                }
+
+                const formData = new FormData();
+                formData.append("file", file);
+
+                if (intersectionId) {
+                    formData.append("intersection_id", intersectionId);
+                }
+
+                const uploadButton = document.getElementById("uploadBtn");
+                const progressContainer =
+                    document.getElementById("progressContainer");
+                const progressBar =
+                    document.getElementById("progressBar");
+                const progressLabel =
+                    document.getElementById("progressLabel");
+                const uploadMessage =
+                    document.getElementById("uploadMessage");
+
+                uploadButton.disabled = true;
+                uploadButton.textContent = "Uploading";
+                progressContainer.style.display = "block";
+                progressBar.style.width = "0%";
+                progressLabel.textContent = "Preparing upload";
+                uploadMessage.textContent = "";
+                uploadMessage.className = "message";
+
+                const request = new XMLHttpRequest();
+
+                request.upload.addEventListener("progress", (event) => {
+                    if (!event.lengthComputable) {
+                        return;
+                    }
+
+                    const percentage = Math.round(
+                        (event.loaded / event.total) * 100
+                    );
+
+                    progressBar.style.width = `${percentage}%`;
+                    progressLabel.textContent =
+                        `Uploading: ${percentage}%`;
+                });
+
+                request.addEventListener("load", () => {
+                    uploadButton.disabled = false;
+                    uploadButton.textContent = "Submit Video";
+                    progressContainer.style.display = "none";
+
+                    let data;
+
+                    try {
+                        data = JSON.parse(request.responseText);
+                    } catch {
+                        setMessage(
+                            uploadMessage,
+                            "The server returned an invalid response.",
+                            "error"
+                        );
+                        return;
+                    }
+
+                    if (request.status !== 200) {
+                        setMessage(
+                            uploadMessage,
+                            data.detail || "Video submission failed.",
+                            "error"
+                        );
+                        return;
+                    }
+
+                    currentJobId = data.job_id;
+
+                    setMessage(
+                        uploadMessage,
+                        `Video submitted. ${data.message}`,
+                        "success"
+                    );
+
+                    pollJobStatus(currentJobId);
+                    loadJobs();
+                });
+
+                request.addEventListener("error", () => {
+                    uploadButton.disabled = false;
+                    uploadButton.textContent = "Submit Video";
+                    progressContainer.style.display = "none";
+
+                    setMessage(
+                        uploadMessage,
+                        "A network error occurred during upload.",
+                        "error"
+                    );
+                });
+
+                request.open("POST", "/upload");
+                request.send(formData);
+            });
+
+        function getJobAction(jobId, job) {
+            if (job.status === "done" || job.status === "rejected") {
+                return `
+                    <a href="/download/csv/${encodeURIComponent(jobId)}">
+                        <button class="button-success button-small">
+                            Download CSV
+                        </button>
+                    </a>
+                `;
+            }
+
+            return `
+                <button
+                    class="button-secondary button-small"
+                    onclick="checkJobInDatabase('${escapeHtml(job.filename)}')"
+                >
+                    Check Database
+                </button>
+            `;
+        }
+
+        async function loadJobs() {
+            const jobsTable = document.getElementById("jobsTable");
+            const completedJobsTable =
+                document.getElementById("completedJobsTable");
+
+            try {
+                const response = await fetch("/jobs");
+
+                if (!response.ok) {
+                    throw new Error("Unable to retrieve jobs.");
+                }
+
+                latestJobs = await response.json();
+
+                if (!latestJobs.length) {
+                    jobsTable.innerHTML =
+                        '<p class="muted">No jobs available.</p>';
+                    completedJobsTable.innerHTML =
+                        '<p class="muted">No completed jobs available.</p>';
+                    return;
+                }
+
+                const allRows = latestJobs.map(([jobId, job]) => `
+                    <tr>
+                        <td class="job-id">
+                            ${escapeHtml(jobId.slice(0, 8))}...
+                        </td>
+                        <td>${escapeHtml(job.filename)}</td>
+                        <td>${escapeHtml(job.intersection_id || "-")}</td>
+                        <td>${escapeHtml(job.submitted_at)}</td>
+                        <td>${statusBadge(job.status)}</td>
+                        <td>${getJobAction(jobId, job)}</td>
+                    </tr>
+                `).join("");
+
+                jobsTable.innerHTML = `
+                    <div class="table-wrapper">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Job ID</th>
+                                    <th>File</th>
+                                    <th>Intersection</th>
+                                    <th>Submitted</th>
+                                    <th>Status</th>
+                                    <th>Action</th>
+                                </tr>
+                            </thead>
+                            <tbody>${allRows}</tbody>
+                        </table>
+                    </div>
+                `;
+
+                const completed = latestJobs.filter(([, job]) =>
+                    job.status === "done" || job.status === "rejected"
+                );
+
+                if (!completed.length) {
+                    completedJobsTable.innerHTML =
+                        '<p class="muted">No completed results available.</p>';
+                    return;
+                }
+
+                const completedRows = completed.map(([jobId, job]) => `
+                    <tr>
+                        <td class="job-id">
+                            ${escapeHtml(jobId.slice(0, 8))}...
+                        </td>
+                        <td>${escapeHtml(job.filename)}</td>
+                        <td>${statusBadge(job.status)}</td>
+                        <td>${escapeHtml(job.message)}</td>
+                        <td>
+                            <a href="/download/csv/${encodeURIComponent(jobId)}">
+                                <button class="button-success button-small">
+                                    Download CSV
+                                </button>
+                            </a>
+                        </td>
+                    </tr>
+                `).join("");
+
+                completedJobsTable.innerHTML = `
+                    <div class="table-wrapper">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Job ID</th>
+                                    <th>File</th>
+                                    <th>Status</th>
+                                    <th>Message</th>
+                                    <th>Action</th>
+                                </tr>
+                            </thead>
+                            <tbody>${completedRows}</tbody>
+                        </table>
+                    </div>
+                `;
+            } catch (error) {
+                jobsTable.innerHTML =
+                    `<p class="message error">${escapeHtml(error.message)}</p>`;
+                completedJobsTable.innerHTML =
+                    '<p class="message error">Unable to load completed jobs.</p>';
+            }
+        }
+
+        async function checkJobInDatabase(filename) {
+            activateTab("results");
+
+            const resultInput = document.getElementById("resultVideoName");
+            const resultMessage = document.getElementById("resultMessage");
+            const downloadButton =
+                document.getElementById("downloadResultButton");
+
+            resultInput.value = filename;
+            downloadButton.disabled = true;
+
+            setMessage(
+                resultMessage,
+                "Checking ClickHouse.",
+                "info"
+            );
+
+            try {
+                const response = await fetch(
+                    `/check/${encodeURIComponent(filename)}`
+                );
+                const data = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(data.detail || "Database check failed.");
+                }
+
+                if (data.in_database) {
+                    downloadButton.disabled = false;
+                    downloadButton.dataset.filename = filename;
+
+                    setMessage(
+                        resultMessage,
+                        `Data is available. ${data.rows} rows found.`,
+                        "success"
+                    );
+                } else {
+                    setMessage(
+                        resultMessage,
+                        "No data is currently available for this video.",
+                        "info"
+                    );
+                }
+            } catch (error) {
+                setMessage(
+                    resultMessage,
+                    error.message,
+                    "error"
+                );
+            }
+        }
+
+        document
+            .getElementById("checkResultButton")
+            .addEventListener("click", () => {
+                const filename =
+                    document.getElementById("resultVideoName").value.trim();
+
+                if (!filename) {
+                    setMessage(
+                        document.getElementById("resultMessage"),
+                        "Enter a video filename first.",
+                        "error"
+                    );
+                    return;
+                }
+
+                checkJobInDatabase(filename);
+            });
+
+        document
+            .getElementById("downloadResultButton")
+            .addEventListener("click", () => {
+                const filename =
+                    document.getElementById("downloadResultButton")
+                        .dataset.filename;
+
+                if (filename) {
+                    window.location.href =
+                        `/download/csv/by-name/${encodeURIComponent(filename)}`;
+                }
+            });
+
+        document
+            .getElementById("refreshJobsButton")
+            .addEventListener("click", loadJobs);
+
+        document
+            .getElementById("loadIntersectionsButton")
+            .addEventListener("click", () => {
+                document.getElementById("intersectionsContent").textContent =
+                    "The intersections API has not been added yet.";
+            });
+
+        async function refreshSystemStatus() {
+            const apiStatus = document.getElementById("apiStatus");
+            const rabbitStatus = document.getElementById("rabbitStatus");
+
+            apiStatus.textContent = "Checking";
+            rabbitStatus.textContent = "Checking";
+
+            try {
+                const response = await fetch("/health");
+                const data = await response.json();
+
+                if (response.ok) {
+                    apiStatus.textContent = "Available";
+                    rabbitStatus.textContent =
+                        data.rabbitmq === "connected"
+                            ? "Connected"
+                            : "Unavailable";
+                } else {
+                    apiStatus.textContent = "Unavailable";
+                    rabbitStatus.textContent = "Unavailable";
+                }
+            } catch {
+                apiStatus.textContent = "Unavailable";
+                rabbitStatus.textContent = "Unavailable";
+            }
+
+            document.getElementById("clickhouseStatus").textContent =
+                "Available through API";
+            document.getElementById("trackerStatus").textContent =
+                "Managed by processing worker";
+        }
+
+        loadJobs();
+        refreshSystemStatus();
+
+        setInterval(loadJobs, 10000);
+    </script>
+</body>
+
+</html>

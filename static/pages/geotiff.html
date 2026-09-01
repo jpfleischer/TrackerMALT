@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GeoTIFF Download - TrackerMALT</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+
+<body>
+<div class="app-shell">
+    <header>
+        <h1>TrackerMALT</h1>
+        <p>
+            Traffic video analysis platform for collaborative university research
+        </p>
+    </header>
+
+    <nav>
+        <a href="/analysis">Video Analysis</a>
+        <a href="/jobs-page">Jobs</a>
+        <a href="/results-page">Results</a>
+        <a class="active" href="/geotiff-page">GeoTIFF</a>
+        <a href="/crop-page">Crop</a>
+        <a href="/calibration-page">Calibration</a>
+        <a href="/geometry-page">Geometry</a>
+        <a href="/intersections-page">Intersections</a>
+        <a href="/system-page">System Status</a>
+    </nav>
+
+    <main>
+        <div class="card">
+            <h2>Download Orthophoto GeoTIFF</h2>
+
+            <p class="notice">
+                Enter the ImageServer parameters. The server will download and
+                validate the orthophoto, save a copy, and return the GeoTIFF
+                to your computer.
+            </p>
+
+            <form id="geotiffForm">
+                <div class="form-grid">
+                    <div class="form-group full-width">
+                        <label for="imageServerUrl">
+                            ImageServer URL
+                        </label>
+
+                        <input
+                            id="imageServerUrl"
+                            name="imageserver_url"
+                            type="url"
+                            value="https://mcgis4.monroecounty-fl.gov/public/rest/services/Images/Orthos2025/ImageServer"
+                            required
+                        >
+                    </div>
+
+                    <div class="form-group full-width">
+                        <label for="bbox">
+                            Bounding Box
+                        </label>
+
+                        <input
+                            id="bbox"
+                            name="bbox"
+                            type="text"
+                            placeholder="minLon,minLat,maxLon,maxLat"
+                            value="-81.753611,24.568889,-81.749722,24.570556"
+                            required
+                        >
+
+                        <small class="muted">
+                            Format:
+                            min longitude, min latitude,
+                            max longitude, max latitude.
+                        </small>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="outputSr">
+                            Output Spatial Reference
+                        </label>
+
+                        <input
+                            id="outputSr"
+                            name="output_sr"
+                            type="number"
+                            value="32617"
+                            min="1"
+                            required
+                        >
+                    </div>
+
+                    <div class="form-group">
+                        <label for="outputFilename">
+                            Output TIFF
+                        </label>
+
+                        <input
+                            id="outputFilename"
+                            name="output_filename"
+                            type="text"
+                            value="ortho_monroe_2025.tif"
+                            required
+                        >
+                    </div>
+
+                    <div class="form-group full-width">
+                        <label>
+                            Pixel Size
+                        </label>
+
+                        <div class="form-grid">
+                            <div class="form-group">
+                                <label for="width">
+                                    Width
+                                </label>
+
+                                <input
+                                    id="width"
+                                    name="width"
+                                    type="number"
+                                    value="3500"
+                                    min="1"
+                                    max="15000"
+                                    required
+                                >
+                            </div>
+
+                            <div class="form-group">
+                                <label for="height">
+                                    Height
+                                </label>
+
+                                <input
+                                    id="height"
+                                    name="height"
+                                    type="number"
+                                    value="3500"
+                                    min="1"
+                                    max="4100"
+                                    required
+                                >
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="button-row">
+                    <button
+                        id="downloadGeotiffButton"
+                        type="submit"
+                    >
+                        Download GeoTIFF
+                    </button>
+                </div>
+            </form>
+
+            <div
+                id="downloadProgressContainer"
+                class="progress-container"
+                aria-live="polite"
+            >
+                <div class="progress-track">
+                    <div
+                        id="downloadProgressBar"
+                        class="progress-bar"
+                    ></div>
+                </div>
+
+                <div
+                    id="downloadProgressLabel"
+                    class="progress-label"
+                >
+                    Preparing download
+                </div>
+            </div>
+
+            <div
+                id="geotiffMessage"
+                class="message"
+                role="status"
+                aria-live="polite"
+            ></div>
+        </div>
+
+        <div class="card">
+            <h2>Available Orthophotos</h2>
+
+            <p class="muted">
+                Download GeoTIFF files already stored on the server.
+            </p>
+
+            <div class="button-row">
+                <button
+                    id="loadGeotiffsButton"
+                    class="button-secondary"
+                    type="button"
+                >
+                    Load Orthophotos
+                </button>
+            </div>
+
+            <div
+                id="geotiffList"
+                class="message"
+                role="status"
+                aria-live="polite"
+            ></div>
+        </div>
+    </main>
+
+    <footer>
+        TrackerMALT collaborative research platform
+    </footer>
+</div>
+
+<script src="/static/js/common.js"></script>
+<script src="/static/js/geotiff.js"></script>
+</body>
+</html>

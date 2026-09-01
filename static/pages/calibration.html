@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Calibration - TrackerMALT</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+
+    <style>
+        .calibration-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 16px;
+        }
+
+        .calibration-panel {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .calibration-panel h3 {
+            margin: 0;
+            color: #003366;
+            font-size: 14px;
+            font-weight: 600;
+            padding-bottom: 6px;
+            border-bottom: 1px solid #d8e0e8;
+        }
+
+        .canvas-wrapper {
+            width: 100%;
+            overflow: auto;
+            border: 1px solid #d8e0e8;
+            background: #111;
+            min-height: 300px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #555;
+            font-size: 13px;
+        }
+
+        .canvas-wrapper canvas {
+            display: block;
+            cursor: crosshair;
+        }
+
+        .canvas-placeholder {
+            padding: 20px;
+            text-align: center;
+            color: #687582;
+        }
+
+        .point-list {
+            min-height: 60px;
+            max-height: 120px;
+            overflow-y: auto;
+            border: 1px solid #d8e0e8;
+            border-radius: 3px;
+            padding: 6px 8px;
+            font-size: 12px;
+            font-family: monospace;
+            background: #fafbfc;
+            color: #333;
+        }
+
+        .point-list p {
+            margin: 2px 0;
+        }
+
+        .point-count {
+            font-size: 12px;
+            color: #687582;
+            margin-top: 4px;
+        }
+
+        .point-count span {
+            font-weight: 600;
+            color: #003366;
+        }
+
+        .reprojection-info {
+            margin-top: 8px;
+            padding: 10px 14px;
+            border-left: 3px solid #003366;
+            background: #eef4f9;
+            font-size: 13px;
+            color: #40515f;
+            display: none;
+        }
+
+        @media (max-width: 800px) {
+            .calibration-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+
+<body>
+<div class="app-shell">
+    <header>
+        <h1>TrackerMALT</h1>
+        <p>
+            Traffic video analysis platform for collaborative university research
+        </p>
+    </header>
+
+    <nav>
+        <a href="/analysis">Video Analysis</a>
+        <a href="/jobs-page">Jobs</a>
+        <a href="/results-page">Results</a>
+        <a href="/geotiff-page">GeoTIFF</a>
+        <a href="/crop-page">Crop</a>
+        <a class="active" href="/calibration-page">Calibration</a>
+        <a href="/geometry-page">Geometry</a>
+        <a href="/intersections-page">Intersections</a>
+        <a href="/system-page">System Status</a>
+    </nav>
+
+    <main>
+        <div class="card">
+            <h2>Calibration Settings</h2>
+
+            <div class="form-grid">
+                <div class="form-group">
+                    <label for="calibIntersectionId">
+                        Intersection ID
+                    </label>
+
+                    <input
+                        id="calibIntersectionId"
+                        type="text"
+                        placeholder="Example: 1"
+                        required
+                    >
+                </div>
+
+                <div class="form-group">
+                    <label for="calibApproachId">
+                        Approach ID
+                    </label>
+
+                    <input
+                        id="calibApproachId"
+                        type="text"
+                        value="toward_cam_main"
+                    >
+                </div>
+
+                <div class="form-group">
+                    <label for="calibTag">
+                        Tag
+                    </label>
+
+                    <input
+                        id="calibTag"
+                        type="text"
+                        value="cam_to_map"
+                    >
+                </div>
+
+                <div class="form-group">
+                    <label for="calibNote">
+                        Note
+                    </label>
+
+                    <input
+                        id="calibNote"
+                        type="text"
+                        placeholder="Optional description"
+                    >
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <h2>Load Images</h2>
+
+            <div class="calibration-grid">
+                <div class="calibration-panel">
+                    <h3>Camera Image</h3>
+
+                    <div class="form-group">
+                        <label for="cameraImageInput">
+                            Upload camera image (.jpg, .png, .bmp)
+                        </label>
+
+                        <input
+                            id="cameraImageInput"
+                            type="file"
+                            accept=".jpg,.jpeg,.png,.bmp"
+                        >
+                    </div>
+
+                    <div class="button-row">
+                        <button
+                            id="loadCameraButton"
+                            type="button"
+                        >
+                            Load Camera Image
+                        </button>
+                    </div>
+
+                    <div
+                        id="cameraLoadMessage"
+                        class="message"
+                    ></div>
+                </div>
+
+                <div class="calibration-panel">
+                    <h3>Orthophoto</h3>
+
+                    <div class="form-group">
+                        <label for="orthoImageInput">
+                            Upload GeoTIFF (.tif, .tiff)
+                        </label>
+
+                        <input
+                            id="orthoImageInput"
+                            type="file"
+                            accept=".tif,.tiff"
+                        >
+                    </div>
+
+                    <div class="button-row">
+                        <button
+                            id="loadOrthoButton"
+                            type="button"
+                        >
+                            Load Orthophoto
+                        </button>
+                    </div>
+
+                    <div
+                        id="orthoLoadMessage"
+                        class="message"
+                    ></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <h2>Select Corresponding Points</h2>
+
+            <p class="muted">
+                Click a point on the camera image, then click the
+                corresponding point on the orthophoto. Repeat for at
+                least 4 pairs. Points are numbered in order.
+            </p>
+
+            <div class="calibration-grid">
+                <div class="calibration-panel">
+                    <h3>Camera Image</h3>
+
+                    <div
+                        id="cameraCanvasWrapper"
+                        class="canvas-wrapper"
+                    >
+                        <div class="canvas-placeholder">
+                            Load a camera image to begin
+                        </div>
+                    </div>
+
+                    <div
+                        id="cameraPointList"
+                        class="point-list"
+                    ></div>
+                </div>
+
+                <div class="calibration-panel">
+                    <h3>Orthophoto</h3>
+
+                    <div
+                        id="orthoCanvasWrapper"
+                        class="canvas-wrapper"
+                    >
+                        <div class="canvas-placeholder">
+                            Load an orthophoto to begin
+                        </div>
+                    </div>
+
+                    <div
+                        id="orthoPointList"
+                        class="point-list"
+                    ></div>
+                </div>
+            </div>
+
+            <p
+                id="pointCountInfo"
+                class="point-count"
+            >
+                Points selected: <span id="pointCountCamera">0</span> camera /
+                <span id="pointCountOrtho">0</span> orthophoto.
+                Minimum 4 pairs required.
+            </p>
+
+            <div class="button-row">
+                <button
+                    id="clearPointsButton"
+                    class="button-secondary"
+                    type="button"
+                >
+                    Clear All Points
+                </button>
+
+                <button
+                    id="undoPointButton"
+                    class="button-secondary"
+                    type="button"
+                >
+                    Undo Last Point
+                </button>
+
+                <button
+                    id="computeHomographyButton"
+                    type="button"
+                    disabled
+                >
+                    Compute Homography
+                </button>
+
+                <button
+                    id="saveHomographyButton"
+                    class="button-success"
+                    type="button"
+                    disabled
+                >
+                    Save to ClickHouse
+                </button>
+            </div>
+
+            <div
+                id="reprojectionInfo"
+                class="reprojection-info"
+            ></div>
+
+            <div
+                id="calibrationMessage"
+                class="message"
+            ></div>
+        </div>
+    </main>
+
+    <footer>
+        TrackerMALT collaborative research platform
+    </footer>
+</div>
+
+<script src="/static/js/common.js"></script>
+<script src="/static/js/calibration.js"></script>
+</body>
+</html>
