@@ -1,0 +1,13 @@
+# Shared runtime dependencies. Constraints pin selected indirect dependencies.
+-c requirements-constraints.txt
+
+# Numerical calculations, projected map coordinates and raster metadata.
+affine==3.0.1
+numpy==2.2.6
+rasterio==1.4.4
+
+# Queue connections, HTTP requests and environment loading.
+pika==1.4.4
+python-dotenv==1.2.3
+requests==2.34.2
+urllib3==2.8.0

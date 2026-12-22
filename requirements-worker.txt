@@ -1,0 +1,12 @@
+-r requirements-common.txt
+
+# Detection and tracking; LAP is needed by the tracker at runtime.
+# Ultralytics requires opencv-python; do not install the headless wheel here.
+lap==0.5.13
+opencv-python==5.0.0.93
+ultralytics==8.3.221
+
+# Preserve the deployed CUDA 12.6 wheels and matching Torch/TorchVision versions.
+--extra-index-url https://download.pytorch.org/whl/cu126
+torch==2.8.0+cu126
+torchvision==0.23.0+cu126

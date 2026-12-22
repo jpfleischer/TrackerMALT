@@ -1,0 +1,15 @@
+.git
+.env
+.aws
+.codex
+.agents
+venv
+.venv
+**/__pycache__
+**/*.py[cod]
+validation
+logs
+tests
+*.xlsx
+*.tif
+*.tiff

@@ -1,0 +1,114 @@
+name: trackermalt-dev
+
+services:
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: trackermalt-rabbitmq-dev
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RBBT_USR:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RBBT_PSW:-guest}
+    ports:
+      - "127.0.0.1:15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    networks:
+      - clickhouse
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: trackermalt-api:dev
+    container_name: trackermalt-api-dev
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      RBBT_IP: rabbitmq
+      CH_HOST: clickhouse_server_auto
+      IN_QUEUE: video_filename2
+      LOG_QUEUE: logs
+      JOBS_DB_PATH: /mnt/video_pipeline/state/jobs.sqlite3
+      JOB_CONTROL_DIR: /mnt/video_pipeline/job_control
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - /data/video_pipeline:/mnt/video_pipeline
+      - /data/orthos:/mnt/orthos
+      - /data/crops:/mnt/crops
+      - /data/calibration:/mnt/calibration
+      - /data/results:/mnt/results
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import urllib.request;
+          urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    networks:
+      - clickhouse
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.tracker
+    image: trackermalt-tracker:dev
+    deploy:
+      replicas: 2
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      RBBT_IP: rabbitmq
+      CH_HOST: clickhouse_server_auto
+      USE_AI_TS: "1"
+      CH_ENABLED: "1"
+      IN_QUEUE: video_filename2
+      LOG_QUEUE: logs
+      OUT_DIR: /mnt/video_pipeline/tracking_ultra
+      DEVICE: ${TRACKERMALT_DEVICE:-0}
+      FONT_SCALE: ${TRACKERMALT_FONT_SCALE:-0.95}
+      JOB_CONTROL_DIR: /mnt/video_pipeline/job_control
+      BRAKING_REJECT_BOX_JUMPS: "true"
+      TRACK_MOTION_QUALITY_ENABLED: "1"
+    volumes:
+      - /data:/mnt
+      - /data/video_pipeline:/mnt/video_pipeline
+      - /data/orthos:/mnt/orthos
+      - /data/crops:/mnt/crops
+      - /data/calibration:/mnt/calibration
+      - /data/results:/mnt/results
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - clickhouse
+
+volumes:
+  rabbitmq_data:
+
+networks:
+  clickhouse:
+    external: true
+    name: clickhouse

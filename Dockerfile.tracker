@@ -1,0 +1,48 @@
+FROM nvidia/cuda:12.1.0-cudnn8-devel-ubuntu22.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    YOLO_CONFIG_DIR=/tmp/Ultralytics
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+    python3 \
+    python3-pip \
+    python3-dev \
+    ffmpeg \
+    libgl1 \
+    libglib2.0-0 \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /usr/src/app
+
+COPY requirements-constraints.txt requirements-common.txt requirements-worker.txt ./
+
+RUN python3 -m pip install --upgrade pip && \
+    python3 -m pip install --no-cache-dir -r requirements-worker.txt
+
+RUN apt-get update && apt-get install -y --no-install-recommends mediainfo \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY app.py .
+COPY box_smoothing.py .
+COPY tracking_motion.py .
+COPY ai_timestamp_reader.py .
+COPY clickhouse_client.py .
+COPY braking ./braking
+COPY services ./services
+COPY homography_store.py .
+COPY trackers ./trackers
+
+RUN mkdir -p \
+    /tmp/Ultralytics \
+    /mnt/video_pipeline/uploads \
+    /mnt/video_pipeline/tracking_ultra \
+    /mnt/orthos \
+    /mnt/crops \
+    /mnt/calibration \
+    /mnt/results
+
+ENTRYPOINT ["python3", "/usr/src/app/app.py"]

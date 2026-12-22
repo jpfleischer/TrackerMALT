@@ -1,13 +1,3 @@
-ultralytics==8.3.221
-opencv-python-headless
-pika
-numpy
-lap>=0.5.12
-rasterio
-affine
-python-dotenv
-requests
-fastapi
-uvicorn[standard]
-python-multipart
-aiofiles
+# Default installation: video-processing worker.
+# Install requirements-api.txt in a separate environment for the website.
+-r requirements-worker.txt

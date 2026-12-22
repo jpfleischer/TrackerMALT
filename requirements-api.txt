@@ -1,0 +1,13 @@
+-r requirements-common.txt
+
+# Website server, request validation and asynchronous file uploads.
+aiofiles==25.1.0
+fastapi==0.141.1
+pydantic==2.14.0
+python-multipart==0.0.32
+starlette==1.7.0
+uvicorn[standard]==0.52.4
+
+# Calibration/image previews and braking-event spreadsheet exports.
+opencv-python-headless==5.0.0.93
+openpyxl==3.1.5

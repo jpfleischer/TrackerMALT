@@ -1,0 +1,13 @@
+# Pin deployed indirect dependencies without installing them in either service.
+# Only the dependencies requested by the selected runtime are installed.
+
+# HTTP certificate bundle.
+certifi==2026.7.22
+
+# Worker model/runtime dependencies.
+filelock==4.0.12
+ultralytics-thop==2.2.2
+
+# Uvicorn standard runtime dependencies.
+httptools==0.8.0
+websockets==17.2

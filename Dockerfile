@@ -13,17 +13,9 @@ RUN apt-get update && \
     libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
-RUN pip install --no-cache-dir \
-    fastapi \
-    "uvicorn[standard]" \
-    python-multipart \
-    aiofiles \
-    requests \
-    rasterio \
-    numpy \
-    pika \
-    python-dotenv \
-    opencv-python-headless
+COPY requirements-constraints.txt requirements-common.txt requirements-api.txt ./
+
+RUN python -m pip install --no-cache-dir -r requirements-api.txt
 
 COPY api.py .
 COPY routers ./routers
