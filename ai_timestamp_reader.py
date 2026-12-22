@@ -13,7 +13,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 UF_BASE_URL = os.getenv("UF_AI_BASE_URL", "example.com")
-UF_MODEL    = os.getenv("UF_AI_MODEL", "gemma-3-27b-it")
+UF_MODEL    = os.getenv("UF_AI_MODEL", "gemma-4-31b-it")
 UF_API_KEY  = os.getenv("UF_AI_API_KEY") 
 
 

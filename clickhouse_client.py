@@ -20,7 +20,6 @@ Usage example:
     ch.insert_csv_rows(rows)
 """
 
-import time
 import logging
 from typing import List, Optional
 
@@ -49,7 +48,7 @@ class ClickHouseHTTP:
         self.password = password
         self.db = database
         self.timeout = timeout
-        self.retries = retries
+        self.retries = retries  # retained for callers; non-idempotent inserts are not replayed
         self.logger = logger or logging.getLogger("ClickHouseHTTP")
 
         self._session = requests.Session()
@@ -94,15 +93,19 @@ class ClickHouseHTTP:
 
     # ------------------------------------------------------------------
 
-    def video_already_ingested(self, video: str) -> bool:
+    def video_already_ingested(self, video: str, intersection_id: Optional[int] = None) -> bool:
         sql = f"SELECT count() FROM {self.db}.raw WHERE video = {{video:String}}"
+        params = {"video": video}
+        if intersection_id is not None:
+            sql += " AND intersection_id = {intersection_id:UInt8}"
+            params["intersection_id"] = int(intersection_id)
         try:
-            resp = self._post_sql(sql, use_db=False, params={"video": video})
+            resp = self._post_sql(sql, use_db=False, params=params)
             count = int(resp.text.strip())
             return count > 0
         except Exception as e:
             self.logger.error(f"Failed to check existing rows for video={video!r}: {e}")
-            return False
+            raise
 
     # ------------------------------------------------------------------
 
@@ -225,34 +228,17 @@ class ClickHouseHTTP:
 
         payload = (self.header + "".join(rows)).encode("utf-8")
 
-        # Use a clear "attempt count" so logs look sane.
-        total_attempts = self.retries + 1
-        for attempt in range(total_attempts):
-            try:
-                r = self._session.post(
-                    self._ingest_url,
-                    data=payload,
-                    auth=self._auth,
-                    timeout=max(self.timeout, 30),
-                )
-                if r.status_code == 200:
-                    if attempt > 0:
-                        self.logger.info(
-                            f"ClickHouse insert succeeded after retry #{attempt}"
-                        )
-                    return
-                else:
-                    raise RuntimeError(
-                        f"ClickHouse HTTP {r.status_code}: {r.text[:200]}"
-                    )
-            except Exception as e:
-                self.logger.error(
-                    f"ClickHouse insert failed (attempt {attempt + 1}/{total_attempts}): {e}"
-                )
-                if attempt == self.retries:
-                    # re-raise on final failure
-                    raise
-                time.sleep(1.5 * (attempt + 1))
+        # A timeout or HTTP error does not prove that no rows committed.
+        # raw is MergeTree without insert deduplication; replaying this batch
+        # can duplicate observations. Fail the job so its full retry can rebuild.
+        r = self._session.post(
+            self._ingest_url,
+            data=payload,
+            auth=self._auth,
+            timeout=max(self.timeout, 30),
+        )
+        if r.status_code != 200:
+            raise RuntimeError(f"ClickHouse HTTP {r.status_code}: {r.text[:200]}")
 
     # ------------------------------------------------------------------
 

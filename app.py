@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 from __future__ import annotations
+from services.calibration_profiles import calibration_tag, parse_hiv_number, H_TAG_DEFAULT, H_TAG_SHIFTED
 
 import re
 import os
+import json
+import uuid
 import time
 import logging
+import math
 from pathlib import Path
 from typing import Optional, List, Dict, Any
 import datetime as dt
@@ -17,20 +21,24 @@ import numpy as np
 from ultralytics import YOLO
 
 import rasterio as rio
-from affine import Affine
 
-from homography_store import load_latest_homography_from_clickhouse
+from homography_store import load_latest_homography_from_clickhouse, repair_unmapped_trajectories, mapping_version, synchronize_trajectories, project_camera_point
 
 from box_smoothing import BoxSmootherEMA
+from tracking_motion import MotionQualityMonitor
+from services.calibration_grid import ortho_grid, require_binding
+from services.processing_provenance import tracking_provenance, braking_provenance
+from services.job_control import cancellation_path, job_attempt_is_active
+from braking.runner import detect_and_store as detect_and_store_braking_events
+from braking.geometry import geometry_snapshot
+from braking.quality import jump_protection_enabled
 
 US_SURVEY_FT_TO_M = 0.30480060960121924
 
-PAIR_W = 1280.0
-PAIR_H = 720.0
-
-
 LOG = logging.getLogger("ultra_pipeline")
 VIDEO_BASE = Path(os.getenv("VIDEO_BASE_DIR", "/mnt/video_pipeline"))
+CONTROL_DIR = Path(os.getenv("JOB_CONTROL_DIR", "/mnt/video_pipeline/job_control"))
+JOBS_DB_PATH = Path(os.getenv("JOBS_DB_PATH", str(VIDEO_BASE / "state/jobs.sqlite3")))
 # === BEV / Homography inputs ===
 H_PATH     = os.getenv("H_PATH", "451.npy")
 
@@ -49,18 +57,8 @@ ORTHO_BY_INTERSECTION = {
 
 
 # e.g. hiv00415.mp4 -> 415
-_HIV_RE = re.compile(r"hiv(\d+)", re.IGNORECASE)
 _INTERSECTION_RE = re.compile(r"intersection_(\d+)", re.IGNORECASE)
 
-
-def parse_hiv_number(video_key: str) -> Optional[int]:
-    m = _HIV_RE.search(video_key)
-    if not m:
-        return None
-    try:
-        return int(m.group(1))
-    except Exception:
-        return None
 
 
 def infer_intersection_id_from_path(video_path: Path) -> Optional[str]:
@@ -77,14 +75,13 @@ def infer_intersection_id_from_path(video_path: Path) -> Optional[str]:
 
 
 # Defaults for ClickHouse homography lookup (can override in .env)
-H_TAG_DEFAULT      = os.getenv("H_TAG", "cam_to_map")
-H_TAG_SHIFTED      = os.getenv("H_TAG_SHIFTED", "cam_to_map_shifted")
 APPROACH_DEFAULT   = os.getenv("APPROACH_ID", "toward_cam_main")
 INTERSECTION_FALLBACK = os.getenv("INTERSECTION_ID_DEFAULT", "1")
 
 #
 # this is messy but we do it because the camera shifts a little
 #
+
 
 def select_h_path(video_key: str) -> str:
     """
@@ -192,6 +189,26 @@ def publish_log(channel: pika.adapters.blocking_connection.BlockingChannel, log_
     except Exception:
         LOG.exception("Failed to publish log message to queue=%s", log_queue)
 
+
+def publish_job_status(channel, log_queue: str, job_id: Optional[str], status: str,
+                       message: str, *, attempt, **values) -> None:
+    if not job_id:
+        return
+    event = {
+        "type": "trackermalt.job_status",
+        "job_id": job_id,
+        "attempt": attempt,
+        "worker_id": os.getenv("HOSTNAME", "worker"),
+        "status": status,
+        "message": message,
+        **values,
+    }
+    publish_log(channel, log_queue, json.dumps(event))
+
+
+class JobCancelled(RuntimeError):
+    pass
+
 def is_night_window(t: dt.time) -> bool:
     """
     True if time-of-day is in [19:00:01, 23:59:59] OR [00:00:00, 06:59:59].
@@ -247,16 +264,32 @@ def ffmpeg_compress(
     use_nvenc: bool = True,
     cq: int = 23,
     nvenc_preset: str = "p4",
+    gop_frames: Optional[int] = None,
 ) -> None:
     """
     Compress MP4 using either NVENC or CPU.
     If NVENC fails (missing libnvidia-encode.so.1, no GPU passthrough, etc),
     automatically falls back to libx264.
     """
+    destination = Path(out_path)
+    out_path = destination.with_name(
+        f"{destination.stem}.{uuid.uuid4().hex}.tmp{destination.suffix}"
+    )
+
     def run_cmd(cmd: list[str]) -> None:
-        subprocess.run(cmd, check=True)
+        try:
+            subprocess.run(cmd, check=True)
+            if not out_path.is_file() or out_path.stat().st_size == 0:
+                raise RuntimeError("Encoder did not produce a non-empty video")
+            os.replace(out_path, destination)
+        finally:
+            out_path.unlink(missing_ok=True)
 
     base = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(in_path)]
+    if gop_frames is not None:
+        if gop_frames < 1:
+            raise ValueError("GOP length must be a positive frame count")
+        base += ["-g", str(int(gop_frames))]
 
     # Try NVENC first if requested
     if use_nvenc:
@@ -284,10 +317,10 @@ def ffmpeg_compress(
         "-pix_fmt", "yuv420p",
         "-movflags", "+faststart",
         "-an",
-        str(out_path),
     ]
     if int(threads) > 0:
         cmd_cpu += ["-threads", str(int(threads))]
+    cmd_cpu.append(str(out_path))
 
     run_cmd(cmd_cpu)
 
@@ -303,11 +336,31 @@ def draw_label(
     """
     Small readable label with black outline.
     """
-    y = max(0, y)
+    y = max(16, y)
     cv2.putText(frame, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX,
                 font_scale, (0, 0, 0), thickness + 2, cv2.LINE_AA)
     cv2.putText(frame, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX,
                 font_scale, (255, 255, 255), thickness, cv2.LINE_AA)
+
+
+def source_video_metadata(video_path: Path):
+    """Use the source clock and camera space; never guess a frame rate."""
+    capture = cv2.VideoCapture(str(video_path))
+    try:
+        if not capture.isOpened():
+            raise RuntimeError("Source video is unavailable; timing and dimensions cannot be verified")
+        try:
+            fps, width, height = (float(capture.get(prop)) for prop in
+                                  (cv2.CAP_PROP_FPS, cv2.CAP_PROP_FRAME_WIDTH, cv2.CAP_PROP_FRAME_HEIGHT))
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise RuntimeError("Source video metadata is unreadable") from exc
+        if not math.isfinite(fps) or fps <= 0:
+            raise RuntimeError("Source video frame rate is invalid; accurate timing cannot be calculated")
+        if any(not math.isfinite(value) or value <= 0 or not value.is_integer() for value in (width, height)):
+            raise RuntimeError("Source video frame dimensions are invalid")
+        return fps, int(width), int(height)
+    finally:
+        capture.release()
 
 
 def process_video_smoothed(
@@ -330,6 +383,9 @@ def process_video_smoothed(
     draw_class: bool = False,
     video_start_dt: Optional[dt.datetime] = None,
     on_detections=None,
+    should_cancel=None,
+    motion_quality_path=None,
+    motion_quality_video=None,
 ) -> Path:
 
     """
@@ -339,111 +395,170 @@ def process_video_smoothed(
     if not video_path.exists():
         raise FileNotFoundError(str(video_path))
 
-    # Output folder per video
+    fps, w, h = source_video_metadata(video_path)
+
+    # Create outputs only after the source clock and dimensions pass validation.
     out_dir = out_root / video_path.stem
     out_dir.mkdir(parents=True, exist_ok=True)
     out_video_raw = out_dir / f"{video_path.stem}_track_smooth_raw.mp4"
     out_video = out_dir / f"{video_path.stem}_track_smooth.mp4"
 
-
-    cap = cv2.VideoCapture(str(video_path))
-    if not cap.isOpened():
-        raise RuntimeError(f"Could not open video: {video_path}")
-
-    fps = cap.get(cv2.CAP_PROP_FPS) or 15.0
-    w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
-    h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
-
-    cap.release()
-
-
     fourcc = cv2.VideoWriter_fourcc(*"mp4v")
     writer = cv2.VideoWriter(str(out_video_raw), fourcc, fps, (w, h))
-    if not writer.isOpened():
-        raise RuntimeError(f"Could not open VideoWriter: {out_video}")
+    cancelled = False
+    quality_monitor = None
+    quality_output = None
+    quality_complete = False
+    try:
+        if not writer.isOpened():
+            raise RuntimeError(f"Could not open VideoWriter: {out_video}")
 
-    smoother = BoxSmootherEMA(
-        alpha=smooth_alpha,
-        max_age_frames=int(fps * 10),  # keep state ~10s
-        stationary_px=smooth_stationary_px,
-        max_size_change_stationary=smooth_max_size_change_stationary,
-    )
+        # Experimental observation only: preserve raw coordinates and events.
+        # Enable explicitly for offline review until full-recording validation.
+        if motion_quality_path is not None or os.getenv("TRACK_MOTION_QUALITY_ENABLED", "0") == "1":
+            quality_monitor = MotionQualityMonitor(fps)
+            quality_path = Path(motion_quality_path) if motion_quality_path is not None else out_dir / f"{video_path.stem}_motion_quality_{uuid.uuid4().hex}.jsonl"
+            quality_path.parent.mkdir(parents=True, exist_ok=True)
+            quality_output = quality_path.open("x", encoding="utf-8")
+            quality_output.write(json.dumps(dict(type="header", schema_version=1,
+                experimental=True, source=str(video_path), fps=fps,
+                algorithm="visible_body_translation_v2", lag_frames=quality_monitor.lag,
+                video=motion_quality_video,
+                frame_size=[w,h], coordinates_modified=False, events_modified=False)) + "\n")
+            LOG.info("Experimental motion-quality evidence: %s", quality_path)
 
-    # Stream inference frame-by-frame
-    results = model.track(
-        source=str(video_path),
-        tracker=tracker_yaml,
-        imgsz=imgsz,
-        conf=conf,
-        iou=iou,
-        classes=classes,
-        device=device,
-        persist=True,
-        stream=True,
-        verbose=True,
-        save=False,      # we write ourselves
-    )
+        smoother = BoxSmootherEMA(
+            alpha=smooth_alpha,
+            max_age_frames=int(fps * 10),  # keep state ~10s
+            stationary_px=smooth_stationary_px,
+            max_size_change_stationary=smooth_max_size_change_stationary,
+        )
 
-    frame_idx = 0
-    for r in results:
-        frame = r.orig_img  # BGR numpy array
-        if frame is None:
-            break
+        # Stream inference frame-by-frame
+        results = model.track(
+            source=str(video_path),
+            tracker=tracker_yaml,
+            imgsz=imgsz,
+            conf=conf,
+            iou=iou,
+            classes=classes,
+            device=device,
+            persist=False,  # reset identities between videos
+            stream=True,
+            verbose=False,
+            save=False,      # we write ourselves
+        )
 
-        # Tracking outputs
-        if r.boxes is not None and r.boxes.id is not None and len(r.boxes) > 0:
-            ids = r.boxes.id.cpu().numpy().astype(int)
+        frame_idx = 0
+        tracking_started = time.perf_counter()
+        trajectory_seconds = 0.0
+        for r in results:
+            if should_cancel is not None and should_cancel():
+                cancelled = True
+                raise JobCancelled("Cancellation requested")
 
-            xyxy = r.boxes.xyxy.cpu().numpy().astype(np.float32)  # (N,4)
-            xyxy_s = smoother.update_many(frame_idx, ids, xyxy)
+            frame = r.orig_img  # BGR numpy array
+            if frame is None or frame.shape != (h, w, 3):
+                raise RuntimeError("Decoded tracking frame does not match the source video dimensions")
 
-            confs = r.boxes.conf.cpu().numpy() if r.boxes.conf is not None else None
-            clss = r.boxes.cls.cpu().numpy().astype(int) if r.boxes.cls is not None else None
+            # Tracking outputs
+            if r.boxes is not None and r.boxes.id is not None and len(r.boxes) > 0:
+                ids = r.boxes.id.cpu().numpy().astype(int)
 
-            # Build clipped int boxes once (used for drawing + ClickHouse)
-            xyxy_i = xyxy_s.astype(np.int32, copy=True)
-            xyxy_i[:, 0] = np.clip(xyxy_i[:, 0], 0, w - 1)
-            xyxy_i[:, 2] = np.clip(xyxy_i[:, 2], 0, w - 1)
-            xyxy_i[:, 1] = np.clip(xyxy_i[:, 1], 0, h - 1)
-            xyxy_i[:, 3] = np.clip(xyxy_i[:, 3], 0, h - 1)
+                xyxy = r.boxes.xyxy.cpu().numpy().astype(np.float32)  # (N,4)
+                xyxy_s = smoother.update_many(frame_idx, ids, xyxy)
+                # Match TrackerMALT's measured frame bounds, retaining float precision.
+                fh, fw = frame.shape[:2]
+                valid_boxes = np.isfinite(xyxy_s).all(axis=1)
+                xyxy_s[:, (0, 2)] = np.clip(xyxy_s[:, (0, 2)], 0, fw - 1)
+                xyxy_s[:, (1, 3)] = np.clip(xyxy_s[:, (1, 3)], 0, fh - 1)
 
-            if on_detections is not None:
-                try:
-                    fh, fw = frame.shape[:2]
-                    on_detections(frame_idx, fps, ids, clss, confs, xyxy_i, video_start_dt, fw, fh)
-                except Exception:
-                    LOG.exception("on_detections hook failed (continuing)")
+                confs = r.boxes.conf.cpu().numpy() if r.boxes.conf is not None else None
+                clss = r.boxes.cls.cpu().numpy().astype(int) if r.boxes.cls is not None else None
+
+                # Invisible/invalid boxes cannot supply a reliable ground footpoint.
+                # Keep IDs, classes and confidence aligned with the surviving boxes.
+                valid_boxes &= (xyxy_s[:, 2] > xyxy_s[:, 0]) & (xyxy_s[:, 3] > xyxy_s[:, 1])
+                ids = ids[valid_boxes]
+                xyxy_s = xyxy_s[valid_boxes]
+                if confs is not None:
+                    confs = confs[valid_boxes]
+                if clss is not None:
+                    clss = clss[valid_boxes]
+
+                # Measure the same box-size smoothing used for annotations. Retain
+                # float precision so rounding does not manufacture motion steps.
+                xyxy_i = xyxy_s.astype(np.int32, copy=True)
+                xyxy_i[:, 0] = np.clip(xyxy_i[:, 0], 0, w - 1)
+                xyxy_i[:, 2] = np.clip(xyxy_i[:, 2], 0, w - 1)
+                xyxy_i[:, 1] = np.clip(xyxy_i[:, 1], 0, h - 1)
+                xyxy_i[:, 3] = np.clip(xyxy_i[:, 3], 0, h - 1)
+
+                if on_detections is not None:
+                    try:
+                        callback_started = time.perf_counter()
+                        on_detections(frame_idx, fps, ids, clss, confs, xyxy_s, video_start_dt, fw, fh)
+                        trajectory_seconds += time.perf_counter() - callback_started
+                    except Exception:
+                        LOG.exception("Trajectory storage failed")
+                        raise
+
+                # Run before drawing labels/boxes: annotations are not image evidence.
+                if quality_monitor is not None:
+                    for measurement in quality_monitor.update(frame_idx, frame, ids, xyxy_s):
+                        quality_output.write(json.dumps(measurement) + "\n")
+
+                for i, tid in enumerate(ids):
+                    x1i, y1i, x2i, y2i = map(int, xyxy_i[i])
 
 
-            for i, tid in enumerate(ids):
-                x1i, y1i, x2i, y2i = map(int, xyxy_i[i])
+                    # clip to frame bounds
+                    x1i = max(0, min(x1i, w - 1))
+                    y1i = max(0, min(y1i, h - 1))
+                    x2i = max(0, min(x2i, w - 1))
+                    y2i = max(0, min(y2i, h - 1))
 
+                    if x2i <= x1i or y2i <= y1i:
+                        continue
 
-                # clip to frame bounds
-                x1i = max(0, min(x1i, w - 1))
-                y1i = max(0, min(y1i, h - 1))
-                x2i = max(0, min(x2i, w - 1))
-                y2i = max(0, min(y2i, h - 1))
+                    # Dark outer edge keeps the box visible against both pale roads
+                    # and dark vehicles after the preview video is compressed.
+                    cv2.rectangle(frame, (x1i, y1i), (x2i, y2i), (0, 0, 0), box_thickness + 2)
+                    cv2.rectangle(frame, (x1i, y1i), (x2i, y2i), (0, 255, 255), box_thickness)
 
-                if x2i <= x1i or y2i <= y1i:
-                    continue
+                    parts = [f"id:{tid}"]
+                    if draw_class and clss is not None:
+                        parts.insert(0, f"c{int(clss[i])}")
+                    if draw_conf and confs is not None:
+                        parts.append(f"{float(confs[i]):.2f}")
 
-                cv2.rectangle(frame, (x1i, y1i), (x2i, y2i), (0, 255, 0), box_thickness)
+                    label = " ".join(parts)
+                    draw_label(frame, label, x1i, y1i - 5, font_scale, text_thickness)
 
-                parts = [f"id:{tid}"]
-                if draw_class and clss is not None:
-                    parts.insert(0, f"c{int(clss[i])}")
-                if draw_conf and confs is not None:
-                    parts.append(f"{float(confs[i]):.2f}")
+            elif quality_monitor is not None:
+                # Preserve the source clock through missing detections. A
+                # reappearance needs image evidence before rejecting a brake.
+                quality_monitor.update(frame_idx, frame, [], [])
 
-                label = " ".join(parts)
-                draw_label(frame, label, x1i, y1i - 5, font_scale, text_thickness)
+            writer.write(frame)
+            frame_idx += 1
 
+        quality_complete = True
 
-        writer.write(frame)
-        frame_idx += 1
+    finally:
+        writer.release()
+        if quality_output is not None:
+            try:
+                quality_output.write(json.dumps(dict(type="footer", complete=quality_complete)) + "\n")
+            finally:
+                quality_output.close()
+        if cancelled:
+            try:
+                out_video_raw.unlink(missing_ok=True)
+            except OSError:
+                pass
 
-    writer.release()
+    tracking_finished = time.perf_counter()
     # compress output video
     use_nvenc = os.getenv("OUT_USE_NVENC", "1") == "1"
 
@@ -463,11 +578,15 @@ def process_video_smoothed(
         preset=out_preset,
         threads=out_threads,
         use_nvenc=False,
+        gop_frames=max(1, round(fps * 2)),
         cq=out_cq,
         nvenc_preset=out_nvenc_preset,
     )
 
 
+    LOG.info("Video stages video=%s frames=%d tracking_annotation_write_seconds=%.3f trajectory_callback_seconds=%.3f compression_seconds=%.3f",
+             video_path, frame_idx, tracking_finished - tracking_started,
+             trajectory_seconds, time.perf_counter() - tracking_finished)
     # optionally delete the raw
     if os.getenv("KEEP_RAW", "0") != "1":
         try:
@@ -513,8 +632,8 @@ def main() -> None:
     smooth_stationary_px = env_float("SMOOTH_STATIONARY_PX", 2.0)
     smooth_max_size_change_stationary = env_float("SMOOTH_MAX_SIZE_FRAC", 0.02)
 
-    font_scale = env_float("FONT_SCALE", 0.45)
-    box_thickness = env_int("BOX_THICKNESS", 1)
+    font_scale = env_float("FONT_SCALE", 0.95)
+    box_thickness = max(1, env_int("BOX_THICKNESS", 3))
     text_thickness = env_int("TEXT_THICKNESS", 2)
 
 
@@ -532,7 +651,7 @@ def main() -> None:
 
     ortho_cache: Dict[str, Dict[str, Any]] = {}
 
-    def get_ortho_for_intersection(isect_id: str) -> Dict[str, Any]:
+    def get_ortho_for_intersection(isect_id: str, approach_id: str) -> Dict[str, Any]:
         """
         Return dict with keys: ds, w, h, transform for this intersection.
 
@@ -542,6 +661,25 @@ def main() -> None:
             return ortho_cache[isect_id]
 
         path = ORTHO_BY_INTERSECTION.get(isect_id, DEFAULT_ORTHO_PATH)
+        if ch_client is not None:
+            try:
+                response = ch_client._post_sql(
+                    f"""
+                    SELECT ortho_path
+                    FROM {ch_client.db}.intersections
+                    WHERE intersection_id = {{intersection_id:String}}
+                      AND approach_id = {{approach_id:String}}
+                    ORDER BY created_at DESC LIMIT 1
+                    FORMAT TSVRaw
+                    """,
+                    use_db=False,
+                    params={"intersection_id": isect_id, "approach_id": approach_id},
+                )
+                registered_path = response.text.strip()
+                if registered_path:
+                    path = registered_path
+            except Exception as exc:
+                LOG.warning("Could not load registered orthophoto for %s: %s", isect_id, exc)
         try:
             ds = rio.open(path)
             info = {
@@ -549,6 +687,11 @@ def main() -> None:
                 "w": ds.width,
                 "h": ds.height,
                 "transform": ds.transform,
+                "unit_scale": (
+                    float(ds.crs.linear_units_factor[1])
+                    if ds.crs and not ds.crs.is_geographic
+                    else 1.0
+                ),
             }
             ortho_cache[isect_id] = info
             LOG.info(
@@ -561,41 +704,9 @@ def main() -> None:
                 "Could not open ortho %s for intersection %s: %s",
                 path, isect_id, e,
             )
-            info = {"ds": None, "w": None, "h": None, "transform": None}
+            info = {"ds": None, "w": None, "h": None, "transform": None, "unit_scale": 1.0}
             ortho_cache[isect_id] = info
             return info
-
-    def cam_to_map_px(H: Optional[np.ndarray], cx: float, cy: float) -> Optional[tuple[float, float]]:
-        """(cx,cy) camera px -> (mx,my) ortho px"""
-        if H is None:
-            return None
-        x, y = float(cx), float(cy)
-        w = H[2, 0]*x + H[2, 1]*y + H[2, 2]
-        if w == 0:
-            return None
-        mx = (H[0, 0]*x + H[0, 1]*y + H[0, 2]) / w
-        my = (H[1, 0]*x + H[1, 1]*y + H[1, 2]) / w
-        if not (np.isfinite(mx) and np.isfinite(my)):
-            return None
-        return float(mx), float(my)
-
-
-    def map_px_to_meters(
-        mx_px: float,
-        my_px: float,
-        transform: Optional[Affine],
-    ) -> Optional[tuple[float, float]]:
-        """
-        Ortho pixel -> meters.
-
-        CRS is EPSG:6438 (US survey foot), so affine outputs feet.
-        Convert to meters so map_m_x/map_m_y are truly meters.
-        """
-        if transform is None:
-            return None
-        X_ft, Y_ft = transform * (mx_px, my_px)  # CRS units: US survey feet
-        return float(X_ft) * US_SURVEY_FT_TO_M, float(Y_ft) * US_SURVEY_FT_TO_M
-
 
     # --------------------------
     # Optional AI timestamp reader
@@ -630,6 +741,12 @@ def main() -> None:
     # Init model once
     LOG.info("Loading YOLO model: %s", model_path)
     model = YOLO(model_path)
+    tracker_processing_details = tracking_provenance(
+        getattr(model, "ckpt_path", None) or model_path, tracker_yaml,
+        dict(imgsz=imgsz, conf=conf, iou=iou, classes=classes, device=device,
+             smooth_alpha=smooth_alpha, stationary_px=smooth_stationary_px,
+             max_size_change=smooth_max_size_change_stationary),
+    )
 
     # RabbitMQ setup
     creds = pika.PlainCredentials(rbbt_usr, rbbt_psw)
@@ -661,40 +778,126 @@ def main() -> None:
 
     def callback(ch, method, properties, body: bytes):
         t0 = time.time()
+        job_id: Optional[str] = None
+        video_path: Optional[Path] = None
+        recycle_worker = True
+        job_attempt = None
+
+        def report_status(status, message, **values):
+            publish_job_status(ch, log_queue, job_id, status, message,
+                               attempt=job_attempt, **values)
         try:
-            filename = body.decode("utf-8").strip()
+            raw_message = body.decode("utf-8").strip()
+            try:
+                job_message = json.loads(raw_message)
+            except json.JSONDecodeError:
+                job_message = None
+
+            if isinstance(job_message, dict) and job_message.get("type") == "trackermalt.job":
+                job_id = str(job_message.get("job_id") or "") or None
+                job_attempt = job_message.get("attempt", 1)
+                if type(job_attempt) is not int or not 1 <= job_attempt <= 2**63 - 1:
+                    raise ValueError("Job attempt must be a positive integer")
+                filename = str(job_message.get("path") or "").strip()
+                requested_intersection = job_message.get("intersection_id")
+                requested_approach = job_message.get("approach_id")
+                content_sha256 = str(job_message.get("content_sha256") or "").strip()
+            else:
+                filename = raw_message
+                requested_intersection = None
+                requested_approach = None
+                content_sha256 = ""
+
             LOG.info("RX message bytes=%d body=%r", len(body), body[:200])
-            LOG.info("RX filename=%r", filename)
+            LOG.info("RX job_id=%r filename=%r", job_id, filename)
 
             video_path = Path(filename)
             if not video_path.is_absolute():
                 video_path = (VIDEO_BASE / video_path).resolve()
 
+            cancel_path = cancellation_path(CONTROL_DIR, job_id, job_attempt) if job_id else None
+
+            def cancellation_requested() -> bool:
+                return bool(cancel_path and cancel_path.exists())
+
+            if cancellation_requested():
+                report_status("cancelled",
+                    "Job cancelled before processing started",
+                )
+                # Keep the signal so redelivery of this generation also stops.
+                ch.basic_ack(delivery_tag=method.delivery_tag)
+                return
+
+            if job_id and not job_attempt_is_active(JOBS_DB_PATH, job_id, job_attempt):
+                LOG.info("Skipping obsolete/completed job=%s attempt=%s", job_id, job_attempt)
+                recycle_worker = False
+                ch.basic_ack(delivery_tag=method.delivery_tag)
+                return
+
             # --- Per-video homography selection + caching (ClickHouse first, file fallback) ---
             # 1) Figure out intersection + approach + tag
                     
-            video_key = video_path.name
+            video_key = (
+                f"{content_sha256[:16]}__{video_path.name}"
+                if content_sha256
+                else video_path.name
+            )
 
             # Intersection + HIV number
-            isect_id = infer_intersection_id_from_path(video_path) or INTERSECTION_FALLBACK
-            hiv_n = parse_hiv_number(video_key)
+            isect_id = (
+                str(requested_intersection)
+                if requested_intersection
+                else infer_intersection_id_from_path(video_path) or INTERSECTION_FALLBACK
+            )
+            previous_calibration = job_message.get("calibration") if isinstance(job_message, dict) else None
+            processing_details = dict(job_message.get("processing") or {}) if isinstance(job_message, dict) else {}
+            tag = calibration_tag(video_key, requested_approach, isect_id, previous_calibration)
 
-            # Tag (shifted vs default)
-            if hiv_n is not None and 415 <= hiv_n <= 427:
-                tag = H_TAG_SHIFTED
-            else:
-                tag = H_TAG_DEFAULT
-
-            approach_id = APPROACH_DEFAULT
+            approach_id = requested_approach or APPROACH_DEFAULT
+            if ch_client is not None and not requested_approach:
+                try:
+                    response = ch_client._post_sql(
+                        f"""
+                        SELECT approach_id
+                        FROM {ch_client.db}.intersections
+                        WHERE intersection_id = {{intersection_id:String}}
+                        ORDER BY created_at DESC LIMIT 1
+                        FORMAT TSVRaw
+                        """,
+                        use_db=False,
+                        params={"intersection_id": isect_id},
+                    )
+                    registered_approach = response.text.strip()
+                    if registered_approach:
+                        approach_id = registered_approach
+                except Exception as exc:
+                    LOG.warning("Could not load registered approach for %s: %s", isect_id, exc)
 
             # Ortho for this intersection
-            ortho_info = get_ortho_for_intersection(isect_id)
+            previous_ortho = ortho_cache.pop(isect_id, None)
+            if previous_ortho and previous_ortho.get("ds") is not None:
+                try:
+                    previous_ortho["ds"].close()
+                except Exception:
+                    pass
+            ortho_info = get_ortho_for_intersection(isect_id, approach_id)
+            if ch_client is not None:
+                ch_client._post_sql(
+                    f"INSERT INTO {ch_client.db}.video_approaches FORMAT JSONEachRow\n" +
+                    json.dumps({"intersection_id": str(isect_id), "video": video_key, "approach_id": approach_id}),
+                    use_db=False,
+                )
             ortho_w = ortho_info["w"]
             ortho_h = ortho_info["h"]
             ortho_transform = ortho_info["transform"]
+            ortho_unit_scale = ortho_info["unit_scale"]
 
             # Cache key is logical (intersection, approach, tag)
             h_key = f"{isect_id}|{approach_id}|{tag}"
+
+            # Refresh once per video so a newly saved calibration becomes active
+            # without restarting the worker process.
+            H_cache.pop(h_key, None)
 
             if h_key not in H_cache:
                 H_val: Optional[np.ndarray] = None
@@ -723,7 +926,7 @@ def main() -> None:
                         )
 
                 # --- Fallback: old .npy path logic ---
-                if H_val is None:
+                if H_val is None and not requested_approach:
                     this_h_path = select_h_path(video_key)
                     try:
                         H_tmp = np.load(this_h_path)
@@ -747,32 +950,119 @@ def main() -> None:
 
             H = H_cache[h_key]
 
-            if H is None:
-                msg = f"[ULTRA][WARN] H is None for h_key={h_key}; no map coords will be written"
-                LOG.warning(msg)
-                publish_log(ch, log_queue, msg)
-            else:
-                msg = f"[ULTRA] H loaded for h_key={h_key}, first row={H[0,0]:.6f},{H[0,1]:.6f},{H[0,2]:.6f}"
-                LOG.info(msg)
-                publish_log(ch, log_queue, msg)
+            if H is None or not np.isfinite(H).all() or np.linalg.slogdet(H)[0] == 0:
+                raise RuntimeError(
+                    f"Missing or invalid calibration for intersection {isect_id}, approach {approach_id}, "
+                    f"tag {tag}. Save a valid calibration before retrying."
+                )
+            if ortho_transform is None or not ortho_w or not ortho_h:
+                raise RuntimeError("Registered orthophoto is unavailable; restore it before retrying.")
+            if not ortho_info["ds"].crs or not ortho_info["ds"].crs.is_projected:
+                raise RuntimeError("Registered orthophoto must use a projected CRS with linear units")
+            require_binding(os.getenv("CALIBRATION_DIR", "/mnt/calibration"),
+                            isect_id, approach_id, tag, H, ortho_grid(ortho_info["ds"]))
+            LOG.info("Loaded calibration for %s", h_key)
+            # Check before recalibration, mapped-row recovery or full replacement.
+            source_metadata = source_video_metadata(video_path)
 
+            def run_braking_stage(*, trajectories_fresh=False) -> int:
+                def check_braking_cancel():
+                    if cancellation_requested():
+                        raise JobCancelled("Braking recalculation cancelled")
+                if ch_client is None:
+                    raise RuntimeError("Braking analysis requires an available ClickHouse connection")
+                braking_fps, braking_width, braking_height = source_metadata
+                motion_quality = None
+                if jump_protection_enabled():
+                    from braking.quality import load_quality
+                    quality = processing_details.get("motion_quality") or {}
+                    if not quality.get("path"):
+                        raise RuntimeError("Jump protection requires completed image-motion evidence. Run full tracking for this recording first.")
+                    motion_quality = load_quality(quality["path"], video=video_key,
+                        source=video_path, fps=braking_fps,
+                        frame_width=braking_width, frame_height=braking_height)
+                version = mapping_version(
+                    H=H, tag=tag, approach_id=approach_id,
+                    frame_width=braking_width, frame_height=braking_height,
+                    ortho_width=ortho_w, ortho_height=ortho_h,
+                    transform=ortho_transform, unit_scale=ortho_unit_scale,
+                    crs=str(ortho_info["ds"].crs),
+                )
+                check_braking_cancel()
+                if not trajectories_fresh and synchronize_trajectories(
+                        ch_client, previous_version=previous_calibration, version=version,
+                        video=video_key, intersection_id=int(isect_id), H=H, transform=ortho_transform):
+                    publish_log(ch, log_queue, f"[ULTRA] Synchronized ground coordinates with calibration for {video_key}")
+                braking_details = braking_provenance(
+                    job_message.get("braking_settings") if isinstance(job_message, dict) else None)
+                def publish_braking_inputs(geom=None):
+                    if geom is not None:
+                        braking_details["geometry"] = geometry_snapshot(geom)
+                    report_status("processing",
+                        "Trajectories complete; detecting braking events",
+                        calibration=version,
+                        processing={**processing_details, "braking": braking_details},
+                    )
+                # Record completed mapping even if geometry lookup fails; then
+                # attach the exact geometry fetched by the detector, not a
+                # separate query that could observe a concurrent edit.
+                publish_braking_inputs()
+                count = detect_and_store_braking_events(
+                    ch_client,
+                    video=video_key,
+                    intersection_id=str(isect_id),
+                    approach_id=approach_id,
+                    fps=braking_fps,
+                    frame_width=braking_width,
+                    frame_height=braking_height,
+                    settings=job_message.get("braking_settings") if isinstance(job_message, dict) else None,
+                    should_cancel=check_braking_cancel,
+                    on_geometry=publish_braking_inputs,
+                    motion_quality=motion_quality,
+                )
+                publish_log(ch, log_queue, f"[ULTRA] Stored {count} braking events for {video_key}")
+                return count
+
+
+            if isinstance(job_message, dict) and job_message.get("braking_only"):
+                count = run_braking_stage()
+                report_status("done", f"Braking recalculated; {count} braking events found")
+                ch.basic_ack(delivery_tag=method.delivery_tag)
+                recycle_worker = False
+                return
 
             # --- ClickHouse skip check (optional) ---
-            if ch_client is not None:
+            force_tracking = bool(job_message.get("force_tracking")) if isinstance(job_message, dict) else False
+            if ch_client is not None and not force_tracking:
+                already_ingested = False
                 try:
-                    if ch_client.video_already_ingested(video_key, int(isect_id)):
-                        msg = f"[ULTRA] Skipping {video_key} — already in ClickHouse for intersection {isect_id}"
-                        LOG.warning(msg)
-                        publish_log(ch, log_queue, msg)
-                        ch.basic_ack(delivery_tag=method.delivery_tag)
-                        return
+                    already_ingested = ch_client.video_already_ingested(video_key, int(isect_id))
                 except Exception as e:
                     publish_log(
                         ch,
                         log_queue,
-                        f"[ULTRA][WARN] CH skip-check failed for {video_key}: {e}"
+                        f"[ULTRA][ERROR] CH skip-check failed for {video_key}; refusing to append unverified observations: {e}"
                     )
-                    # fall through and process anyway
+                    raise
+                if already_ingested:
+                    width, height = source_metadata[1:]
+                    repaired = repair_unmapped_trajectories(
+                        ch_client, video=video_key, intersection_id=int(isect_id), H=H,
+                        frame_width=width, frame_height=height, ortho_width=ortho_w,
+                        ortho_height=ortho_h, transform=ortho_transform, unit_scale=ortho_unit_scale,
+                    )
+                    if repaired:
+                        publish_log(ch, log_queue, f"[ULTRA] Recovered mapped coordinates for {video_key}")
+                    msg = f"[ULTRA] Skipping tracking for {video_key} — trajectories already exist"
+                    LOG.warning(msg)
+                    publish_log(ch, log_queue, msg)
+                    braking_event_count = run_braking_stage()
+                    report_status("done",
+                        f"Video already processed; {braking_event_count} braking events found",
+                    )
+                    ch.basic_ack(delivery_tag=method.delivery_tag)
+                    recycle_worker = False
+                    return
 
 
             # publish_log(channel, log_queue, f"[ULTRA] Received {filename}")
@@ -783,13 +1073,28 @@ def main() -> None:
                 msg = f"[ULTRA][ERROR] Missing file inside container: {filename} (resolved={video_path})"
                 LOG.error(msg)
                 publish_log(ch, log_queue, msg)
+                report_status("failed",
+                    "Video file was not found by the tracker", error=msg,
+                )
 
                 ch.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
                 return
 
+            report_status("processing",
+                "Video is being processed",
+            )
+
             # AI timestamp (optional)
             video_start_dt: Optional[dt.datetime] = None
-            if use_ai_ts:
+            timestamp_cache = VIDEO_BASE / "state" / "timestamps" / f"{Path(video_key).name}.json"
+            try:
+                cached = json.loads(timestamp_cache.read_text())
+                if content_sha256 and cached.get("content_sha256") == content_sha256:
+                    video_start_dt = dt.datetime.fromisoformat(cached["start_time"])
+                    LOG.info("Using saved recording timestamp: %s", video_start_dt)
+            except (OSError, ValueError, KeyError):
+                pass
+            if use_ai_ts and video_start_dt is None:
                 LOG.info("[ULTRA] Calling infer_video_start_time for %s", video_key)
                 try:
                     from ai_timestamp_reader import infer_video_start_time
@@ -804,11 +1109,18 @@ def main() -> None:
                     publish_log(ch, log_queue, f"[ULTRA][WARN] AI timestamp reader failed: {e}")
                     video_start_dt = None
 
+            if video_start_dt is not None and content_sha256:
+                timestamp_cache.parent.mkdir(parents=True, exist_ok=True)
+                timestamp_cache.write_text(json.dumps({"content_sha256": content_sha256, "start_time": video_start_dt.isoformat()}))
+
             # --- New: duration + daytime overlap check ---
             if video_start_dt is None:
                 msg = f"[ULTRA] Dropping {video_key} — start time unknown (day/night filter)"
                 LOG.warning(msg)
                 publish_log(ch, log_queue, msg)
+                report_status("rejected",
+                    "Video rejected: start time unknown",
+                )
                 ch.basic_ack(delivery_tag=method.delivery_tag)
                 return
 
@@ -822,7 +1134,7 @@ def main() -> None:
                 publish_log(ch, log_queue, msg)
                 dur_sec = None
 
-            if dur_sec is not None:
+            if dur_sec is not None and os.getenv("DAYTIME_FILTER_ENABLED", "false").lower() == "true":
                 if not segment_has_daytime(video_start_dt, dur_sec):
                     # compute end timestamp for logging
                     end_dt = video_start_dt + dt.timedelta(seconds=dur_sec)
@@ -833,10 +1145,29 @@ def main() -> None:
                     )
                     LOG.warning(msg)
                     publish_log(ch, log_queue, msg)
+                    report_status("rejected",
+                        "Video rejected by the daytime filter",
+                    )
                     ch.basic_ack(delivery_tag=method.delivery_tag)
                     return
 
             publish_log(ch, log_queue, f"[ULTRA] Tracking {video_path.name} (alpha={smooth_alpha})")
+
+            # Preserve the selected view, but invalidate completion evidence
+            # before replacing/inserting observations. A failed attempt must
+            # not cause a later retry to accept its partial trajectory rows.
+            report_status("processing",
+                               "Tracking vehicles", calibration={"tag": tag})
+
+            if force_tracking and ch_client is not None:
+                # Full regeneration replaces this video's observations only,
+                # after its source, recording time and calibration passed checks.
+                ch_client._post_sql(
+                    f"ALTER TABLE {ch_client.db}.raw DELETE WHERE video = {{video:String}} "
+                    "AND intersection_id = {intersection:UInt8} SETTINGS mutations_sync = 1",
+                    use_db=False, timeout=180,
+                    params={"video": video_key, "intersection": int(isect_id)},
+                )
 
             ch_rows: List[str] = []
 
@@ -846,7 +1177,9 @@ def main() -> None:
                 if ids is None or len(ids) == 0:
                     return
 
-                secs = float(frame_idx) / float(fps or 15.0)
+                if (fps, frame_w, frame_h) != source_metadata:
+                    raise RuntimeError("Source video clock or dimensions changed during tracking")
+                secs = float(frame_idx) / fps
 
                 if vstart is None:
                     ts = dt.datetime(1970, 1, 1) + dt.timedelta(seconds=secs)
@@ -854,49 +1187,26 @@ def main() -> None:
                     ts = vstart + dt.timedelta(seconds=secs)
 
                 # NEW: skip frames outside daytime window
-                if not is_daytime(ts.time()):
+                if os.getenv("DAYTIME_FILTER_ENABLED", "false").lower() == "true" and not is_daytime(ts.time()):
                     return
 
                 ts_str = ts.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
 
                 for j, tid in enumerate(ids):
-                    x1, y1, x2, y2 = map(int, xyxy_i[j])
+                    x1, y1, x2, y2 = map(float, xyxy_i[j])
                     # --- bottom-center footpoint in CURRENT frame pixel space ---
                     cx = 0.5 * (x1 + x2)
                     cy = float(y2)
 
-                    # --- convert to PAIRER pixel space (1280x720) before applying H ---
-                    sx = PAIR_W / float(frame_w) if frame_w else 1.0
-                    sy = PAIR_H / float(frame_h) if frame_h else 1.0
-                    cx_pair = cx * sx
-                    cy_pair = cy * sy
-
                     cls_name = str(int(clss[j])) if clss is not None else "unk"
-
                     map_px_x = map_px_y = map_m_x = map_m_y = None
-                    mp = cam_to_map_px(H, cx_pair, cy_pair)
-
-                    if mp is None:
-                        publish_log(
-                            ch,
-                            log_queue,
-                            f"[ULTRA][DEBUG] cam_to_map_px returned None: cx_pair={cx_pair:.1f}, cy_pair={cy_pair:.1f}",
-                        )
-                    elif not (0 <= mp[0] < (ortho_w or 0) and 0 <= mp[1] < (ortho_h or 0)):
-                        publish_log(
-                            ch,
-                            log_queue,
-                            f"[ULTRA][DEBUG] map px outside ortho: mx={mp[0]:.1f}, my={mp[1]:.1f}, "
-                            f"ortho_w={ortho_w}, ortho_h={ortho_h}",
-                        )
-
-                    if mp is not None and ortho_w is not None and ortho_h is not None:
-                        mx_px, my_px = mp
-                        if 0 <= mx_px < ortho_w and 0 <= my_px < ortho_h:
-                            map_px_x, map_px_y = mx_px, my_px
-                            mxy = map_px_to_meters(mx_px, my_px, ortho_transform)
-                            if mxy is not None:
-                                map_m_x, map_m_y = mxy
+                    projection = project_camera_point(
+                        H, cam_x=cx, cam_y=cy, frame_width=frame_w,
+                        frame_height=frame_h, transform=ortho_transform,
+                        unit_scale=ortho_unit_scale,
+                    )
+                    if projection is not None:
+                        map_px_x, map_px_y, map_m_x, map_m_y = projection
 
                     ch_rows.append(
                         ",".join([
@@ -921,10 +1231,20 @@ def main() -> None:
                     ch_rows.clear()
 
 
+            processing_details["tracking"] = tracker_processing_details
+            quality_path = None
+            if jump_protection_enabled():
+                quality_path = (out_root / job_id if job_id else out_root) / video_path.stem / f"{video_path.stem}_motion_quality_{uuid.uuid4().hex}.jsonl"
+                processing_details["motion_quality"] = {"path": str(quality_path), "experimental": True}
+            else:
+                # New observations must not inherit evidence from an older run.
+                processing_details.pop("motion_quality", None)
+            report_status("processing", "Tracking vehicles",
+                               processing=processing_details)
             out_video = process_video_smoothed(
                 model=model,
                 video_path=video_path,
-                out_root=out_root,
+                out_root=out_root / job_id if job_id else out_root,
                 tracker_yaml=tracker_yaml,
                 imgsz=imgsz,
                 conf=conf,
@@ -941,6 +1261,9 @@ def main() -> None:
                 draw_class=draw_class,
                 video_start_dt=video_start_dt,
                 on_detections=on_detections,
+                should_cancel=cancellation_requested,
+                motion_quality_path=quality_path,
+                motion_quality_video=video_key,
             )
 
             # final ClickHouse flush
@@ -950,10 +1273,17 @@ def main() -> None:
                     ch_rows.clear()
                 except Exception as e:
                     publish_log(ch, log_queue, f"[ULTRA][ERROR] Final ClickHouse flush failed: {e}")
+                    raise
+
+            braking_event_count = run_braking_stage(trajectories_fresh=True)
 
 
             elapsed = time.time() - t0
             publish_log(ch, log_queue, f"[ULTRA] Done {video_path.name} in {elapsed:.2f}s -> {out_video}")
+            report_status("done",
+                f"Processing complete; {braking_event_count} braking events found",
+                output_path=str(out_video),
+            )
 
             # notify downstream via qname: output path
             ch.basic_publish(exchange="", routing_key=qname, body=str(out_video).encode("utf-8"))
@@ -961,11 +1291,26 @@ def main() -> None:
             # ACK message (success)
             ch.basic_ack(delivery_tag=method.delivery_tag)
 
+        except JobCancelled:
+            LOG.warning("Job %s cancelled", job_id)
+            report_status("cancelled",
+                "Processing cancelled by user; partial database rows may remain",
+            )
+            ch.basic_ack(delivery_tag=method.delivery_tag)
         except Exception as e:
             LOG.exception("Processing failed")
             publish_log(ch, log_queue, f"[ULTRA][ERROR] Exception: {e}")
+            report_status("failed",
+                "Video processing failed", error=str(e),
+            )
             # Don't poison-loop forever
             ch.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
+        finally:
+            # Full tracking and failed jobs recycle the process to release CUDA
+            # and model/cache state. Successful CPU-only jobs can consume the
+            # next message without Docker's escalating restart delay.
+            if recycle_worker and ch.is_open:
+                ch.stop_consuming()
 
     # IMPORTANT: basic_consume/start_consuming MUST be OUTSIDE callback
     channel.basic_consume(queue=in_queue, on_message_callback=callback, auto_ack=False)
