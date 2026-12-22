@@ -1,66 +1,16 @@
-``` {bash}
-deactivate
-rm -rf venv
-python3.12 -m venv venv
-source venv/bin/activate
-pip install --upgrade pip
-pip install -r requirements.txt
-```
+# TrackerMALT
 
-# Commands
+TrackerMALT analyzes traffic-camera recordings to track vehicles, estimate their motion on a calibrated intersection map, and identify candidate braking events. The website supports intersection setup, video processing, trajectory review, event playback, and data export.
 
-## Startup
-```{bash}
-docker network inspect clickhouse >/dev/null 2>&1 || docker network create clickhouse
+## Source layout
 
-docker start clickhouse_server_auto 2>/dev/null || true
+- `api.py`, `routers/`, and `static/`: FastAPI website and browser interface.
+- `app.py`, `trackers/`, and `tracking_motion.py`: video tracking and motion-quality checks.
+- `braking/`: braking-event analysis based on mapped vehicle trajectories.
+- `services/`: calibration, persistent job state, publication, and database integrations.
+- `tests/`: regression checks for the application.
+- `requirements-api.txt`, `requirements-worker.txt`, and Dockerfiles: separate API and processing environments.
 
-docker rm -f rabbitmq ultra-video-pipeline-1 ultra-video-pipeline-api 2>/dev/null || true
+The application uses ClickHouse for trajectory and event data and RabbitMQ to queue processing jobs. Runtime configuration is supplied through environment variables. Site-specific operational instructions and research evidence can be kept in ignored local files such as `README.local.md` and `logs/`.
 
-docker run -d \
-  --network clickhouse \
-  --name rabbitmq \
-  -p 5672:5672 \
-  -p 15672:15672 \
-  rabbitmq:3-management
-
-docker build -t ultra-video-pipeline .
-docker build -t ultra-video-pipeline-api .
-
-docker run -d \
-  --network clickhouse \
-  --name ultra-video-pipeline-1 \
-  --env-file .env \
-  -v /data:/mnt \
-  -v /data/video_pipeline:/mnt/video_pipeline \
-  -e USE_AI_TS=1 \
-  -e CH_ENABLED=1 \
-  -e IN_QUEUE=video_filename2 \
-  -e LOG_QUEUE=logs \
-  -e MODEL=yolo11l.pt \
-  -e TRACKER=/usr/src/app/trackers/botsort_traffic.yaml \
-  -e IMGSZ=960 \
-  -e CONF=0.35 \
-  -e IOU=0.50 \
-  -e CLASSES=2,3,5,7 \
-  -e OUT_DIR=/mnt/video_pipeline/tracking_ultra \
-  -e DEVICE=0 \
-  ultra-video-pipeline \
-  python3 /usr/src/app/app.py
-
-docker run -d \
-  --network clickhouse \
-  --name ultra-video-pipeline-api \
-  --env-file .env \
-  -v /data/video_pipeline:/mnt/video_pipeline \
-  -p 8000:8000 \
-  ultra-video-pipeline-api
-
-docker ps
-```
-
-## Cancel
-```
-docker rm -f ultra-video-pipeline-api ultra-video-pipeline-1 rabbitmq 2>/dev/null || true
-```
-
+Vehicle speeds and decelerations are estimates derived from video. Detection quality, visibility, camera calibration, and the motion calculation affect their accuracy. Review and independent reference measurements are needed to establish physical measurement accuracy.
