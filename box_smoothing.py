@@ -105,7 +105,9 @@ class BoxSmootherEMA:
             rcx, rcy, rw, rh = xyxy_to_cxcywh(raw)
 
             st = self.state.get(tid)
-            if st is None:
+            # Reacquisition has no observed size continuity. Reusing an old
+            # width/height here can stretch the box onto a different location.
+            if st is None or frame_idx - st.last_frame != 1:
                 self.state[tid] = TrackState(rcx, rcy, rw, rh, frame_idx)
                 continue
 
