@@ -17,9 +17,13 @@
 
         #cropCanvas {
             display: block;
-            max-width: 100%;
+            max-width: none;
             cursor: crosshair;
         }
+
+        .crop-view-toolbar { display: flex; align-items: center; gap: 7px; margin-bottom: 8px; }
+        .crop-view-toolbar button { min-width: 34px; padding: 5px 9px; }
+        .crop-view-toolbar span { min-width: 44px; color: var(--muted); text-align: center; font-size: 12px; }
 
         .crop-instructions {
             margin-bottom: 14px;
@@ -55,93 +59,66 @@
         #cropDownload a:hover {
             background: #14431f;
         }
+
+        .crop-source-form { max-width: 680px; }
+        .crop-source-method { display: inline-flex; margin-bottom: 12px; padding: 3px; border: 1px solid var(--border); border-radius: 4px; background: #f1f4f7; }
+        .crop-source-method input { position: absolute; opacity: 0; pointer-events: none; }
+        .crop-source-method label { margin: 0; padding: 7px 18px; border-radius: 3px; color: var(--muted); cursor: pointer; font-size: 12px; }
+        .crop-source-method input:checked + label { background: var(--navy); color: white; }
+        .crop-source-field { margin-bottom: 10px; }
+        .crop-source-field[hidden] { display: none; }
+        .crop-save-row { display: grid; grid-template-columns: 1fr 1fr auto auto; gap: 9px; align-items: end; margin-top: 12px; }
+        .crop-save-row .form-group { margin: 0; }
+        .crop-save-row button { white-space: nowrap; }
+        @media (max-width: 700px) {
+            .crop-save-row { grid-template-columns: 1fr 1fr; }
+        }
     </style>
 </head>
 
 <body>
 <div class="app-shell">
-    <header>
-        <h1>TrackerMALT</h1>
-        <p>
-            Traffic video analysis platform for collaborative university research
-        </p>
-    </header>
-
-    <nav>
-        <a href="/analysis">Video Analysis</a>
-        <a href="/jobs-page">Jobs</a>
-        <a href="/results-page">Results</a>
-        <a href="/geotiff-page">GeoTIFF</a>
-        <a class="active" href="/crop-page">Crop</a>
-        <a href="/calibration-page">Calibration</a>
-        <a href="/geometry-page">Geometry</a>
-        <a href="/intersections-page">Intersections</a>
-        <a href="/system-page">System Status</a>
-    </nav>
+    <div id="nav-container"></div>
 
     <main>
+        <h1 class="page-title">Crop Orthophoto</h1>
         <div class="card">
-            <h2>Load Orthophoto</h2>
-
             <p class="crop-instructions">
-                Upload a GeoTIFF to create an efficient browser preview.
-                After the preview loads, click two opposite corners to define
-                the crop rectangle.
+                Choose an orthophoto already on the server, or upload a local
+                GeoTIFF. Then click two opposite corners to define the crop.
             </p>
 
-            <form id="loadCropForm">
-                <div class="form-grid">
+            <form id="loadCropForm" class="crop-source-form">
+                <div class="crop-source-method" role="radiogroup" aria-label="GeoTIFF source">
+                    <input id="cropSourceServer" name="crop_source" type="radio" value="server" checked>
+                    <label for="cropSourceServer">Server</label>
+                    <input id="cropSourceComputer" name="crop_source" type="radio" value="computer">
+                    <label for="cropSourceComputer">Computer</label>
+                </div>
+
+                <div id="serverSourceField" class="crop-source-field">
                     <div class="form-group">
-                        <label for="sourceTiff">
-                            Source GeoTIFF
-                        </label>
+                        <label for="serverTiff">Server orthophoto</label>
+                        <select id="serverTiff">
+                            <option value="">Loading available files...</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div id="computerSourceField" class="crop-source-field" hidden>
+                    <div class="form-group">
+                        <label for="sourceTiff">Local GeoTIFF</label>
 
                         <input
                             id="sourceTiff"
                             name="source_file"
                             type="file"
                             accept=".tif,.tiff"
-                            required
-                        >
-                    </div>
-
-                    <div class="form-group">
-                        <label for="intersectionId">
-                            Intersection ID
-                        </label>
-
-                        <input
-                            id="intersectionId"
-                            name="intersection_id"
-                            type="text"
-                            placeholder="Example: 1"
-                            required
-                        >
-                    </div>
-
-                    <div class="form-group">
-                        <label for="outputFilename">
-                            Output TIFF
-                        </label>
-
-                        <input
-                            id="outputFilename"
-                            name="output_filename"
-                            type="text"
-                            value="cropped.tif"
-                            required
                         >
                     </div>
                 </div>
 
-                <div class="button-row">
-                    <button
-                        id="loadCropButton"
-                        type="submit"
-                    >
-                        Load GeoTIFF
-                    </button>
-                </div>
+                <button id="loadCropButton" type="submit">Load preview</button>
             </form>
 
             <div
@@ -180,10 +157,17 @@
 
             <p class="crop-instructions">
                 Click one corner of the crop area, then click the opposite
-                corner. The selected rectangle will be displayed.
+                corner. Use the controls or mouse wheel to zoom; scroll to move around.
             </p>
 
-            <div class="crop-canvas-wrapper">
+            <div class="crop-view-toolbar" aria-label="Crop preview zoom controls">
+                <button id="cropZoomOut" class="button-secondary" type="button" aria-label="Zoom out">−</button>
+                <span id="cropZoomLabel">100%</span>
+                <button id="cropZoomIn" class="button-secondary" type="button" aria-label="Zoom in">+</button>
+                <button id="cropZoomReset" class="button-secondary" type="button">Reset zoom</button>
+            </div>
+
+            <div id="cropCanvasWrapper" class="crop-canvas-wrapper">
                 <canvas
                     id="cropCanvas"
                     aria-label="Orthophoto crop selection"
@@ -197,7 +181,17 @@
                 No crop selected.
             </div>
 
-            <div class="button-row">
+            <div class="crop-save-row">
+                <div class="form-group">
+                    <label for="intersectionId">Save under intersection number</label>
+                    <input id="intersectionId" name="intersection_id" type="text" placeholder="Example: 1" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="outputFilename">Output TIFF</label>
+                    <input id="outputFilename" name="output_filename" type="text" value="cropped.tif" required>
+                </div>
+
                 <button
                     id="resetCropButton"
                     class="button-secondary"

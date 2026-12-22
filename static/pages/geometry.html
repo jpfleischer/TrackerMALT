@@ -9,7 +9,7 @@
     <style>
         .geometry-layout {
             display: grid;
-            grid-template-columns: 280px minmax(0, 1fr);
+            grid-template-columns: 250px minmax(0, 1fr);
             gap: 14px;
             align-items: start;
         }
@@ -17,8 +17,29 @@
         .geometry-sidebar {
             display: flex;
             flex-direction: column;
-            gap: 12px;
+            position: sticky;
+            top: 12px;
         }
+
+        .geometry-sidebar .card { margin: 0; }
+
+        .geometry-section {
+            padding: 10px 0;
+            border-top: 1px solid var(--border);
+        }
+
+        .geometry-section:first-of-type { padding-top: 0; border-top: 0; }
+
+        .geometry-section-title {
+            margin: 0 0 8px;
+            color: var(--navy);
+            font-size: 12px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: .03em;
+        }
+
+        .geometry-config-row { display: grid; grid-template-columns: .7fr 1.3fr; gap: 7px; }
 
         .geometry-canvas-wrapper {
             width: 100%;
@@ -111,8 +132,8 @@
         }
 
         .geometry-point-list {
-            min-height: 44px;
-            max-height: 80px;
+            min-height: 28px;
+            max-height: 48px;
             overflow-y: auto;
             padding: 5px 7px;
             border: 1px solid #d8e0e8;
@@ -159,7 +180,7 @@
         }
 
         .form-group {
-            margin-bottom: 8px;
+            margin-bottom: 7px;
         }
 
         label {
@@ -184,83 +205,67 @@
             gap: 6px;
         }
 
+        .geometry-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+        .geometry-actions button { width: 100%; padding-left: 6px; padding-right: 6px; }
+        .geometry-actions button:only-child { grid-column: 1 / -1; }
+        #geometryNote { min-height: 38px; height: 38px; resize: vertical; }
+        .geometry-sidebar .message:empty { display: none; }
+
+        .geometry-views { min-width: 0; }
+        .geometry-tabs[hidden] { display: none; }
+        .geometry-tabs { display: flex; gap: 4px; margin-bottom: 10px; }
+        .geometry-tabs button { background: white; color: #40515f; border: 1px solid #c8d0d8; }
+        .geometry-tabs button[aria-selected="true"] { background: #003366; color: white; border-color: #003366; }
+        [role="tabpanel"][hidden] { display: none; }
+        .camera-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+        .camera-controls label { flex: 1; min-width: 160px; }
+        .camera-controls input, .camera-controls select { width: 100%; }
+        .geometry-camera-wrapper { background: #111; }
+        #geometryCameraCanvas { width: 100%; height: auto; cursor: crosshair; display: block; }
+        #geometryCameraCanvas[hidden] { display: none; }
+        .legend-row { flex-wrap: wrap; }
         @media (max-width: 900px) {
             .geometry-layout {
                 grid-template-columns: 1fr;
             }
+            .geometry-sidebar { position: static; }
         }
     </style>
 </head>
 
 <body>
 <div class="app-shell">
-    <header>
-        <h1>TrackerMALT</h1>
-        <p>
-            Traffic video analysis platform for collaborative university research
-        </p>
-    </header>
-
-    <nav>
-        <a href="/analysis">Video Analysis</a>
-        <a href="/jobs-page">Jobs</a>
-        <a href="/results-page">Results</a>
-        <a href="/geotiff-page">GeoTIFF</a>
-        <a href="/crop-page">Crop</a>
-        <a href="/calibration-page">Calibration</a>
-        <a class="active" href="/geometry-page">Geometry</a>
-        <a href="/intersections-page">Intersections</a>
-        <a href="/system-page">System Status</a>
-    </nav>
+    <div id="nav-container"></div>
 
     <main>
+        <h1 class="page-title">Intersection Geometry</h1>
         <div class="geometry-layout">
 
             <aside class="geometry-sidebar">
-
                 <div class="card">
-                    <h2>Configuration</h2>
-
+                    <section class="geometry-section">
+                        <h3 class="geometry-section-title">Intersection</h3>
+                        <div class="geometry-config-row">
                     <div class="form-group">
-                        <label for="geometryIntersectionId">
-                            Intersection ID
-                        </label>
-                        <input
-                            id="geometryIntersectionId"
-                            type="text"
-                            placeholder="Example: 1"
-                            value="1"
-                        >
+                        <label for="geometryIntersectionId">Number</label>
+                        <select id="geometryIntersectionId">
+                            <option value="">Select intersection</option>
+                        </select>
                     </div>
-
                     <div class="form-group">
-                        <label for="geometryApproachId">
-                            Approach ID
-                        </label>
-                        <input
-                            id="geometryApproachId"
-                            type="text"
-                            value="toward_cam_main"
-                        >
+                        <label for="geometryApproachId">Approach</label>
+                        <select id="geometryApproachId" disabled>
+                            <option value="">Select approach</option>
+                        </select>
                     </div>
-
-                    <div class="form-group">
-                        <label for="geometrySourceFile">
-                            Orthophoto GeoTIFF
-                        </label>
-                        <input
-                            id="geometrySourceFile"
-                            type="file"
-                            accept=".tif,.tiff"
-                        >
-                    </div>
-
-                    <div class="button-row">
+                        </div>
+                        <input id="geometrySourceFile" type="file" accept=".tif,.tiff" hidden>
+                    <div class="geometry-actions">
                         <button
                             id="loadGeometryImageButton"
                             type="button"
                         >
-                            Load Orthophoto
+                            Load Geometry
                         </button>
                     </div>
 
@@ -289,11 +294,9 @@
                         role="status"
                         aria-live="polite"
                     ></div>
-                </div>
-
-                <div class="card">
-                    <h2>Drawing Tools</h2>
-
+                    </section>
+                    <section class="geometry-section">
+                    <h3 class="geometry-section-title">Drawing</h3>
                     <div class="geometry-mode-row">
                         <button
                             id="stopbarModeButton"
@@ -311,7 +314,7 @@
                         </button>
                     </div>
 
-                    <div class="button-row" style="margin-top:0; margin-bottom:10px;">
+                    <div class="geometry-actions" style="margin-bottom:8px;">
                         <button
                             id="undoGeometryPointButton"
                             class="button-secondary"
@@ -352,31 +355,17 @@
                             No points selected.
                         </div>
                     </div>
-                </div>
-
-                <div class="card">
-                    <h2>Save Geometry</h2>
-
+                    </section>
+                    <section class="geometry-section">
+                    <h3 class="geometry-section-title">Save</h3>
                     <div class="form-group">
-                        <label for="geometryNote">
-                            Note
-                        </label>
+                        <label for="geometryNote">Note</label>
                         <textarea
                             id="geometryNote"
                             placeholder="Optional configuration note"
-                            style="min-height: 60px;"
                         ></textarea>
                     </div>
-
-                    <div class="button-row">
-                        <button
-                            id="loadGeometryButton"
-                            class="button-secondary"
-                            type="button"
-                        >
-                            Load Saved
-                        </button>
-
+                    <div class="geometry-actions">
                         <button
                             id="saveGeometryButton"
                             class="button-success"
@@ -393,11 +382,17 @@
                         role="status"
                         aria-live="polite"
                     ></div>
+                    </section>
                 </div>
 
             </aside>
 
-            <section class="card">
+            <div class="geometry-views">
+            <div class="geometry-tabs" hidden role="tablist" aria-label="Geometry view">
+                <button id="geometryOrthoTab" type="button" role="tab" aria-selected="true" aria-controls="geometryOrthoPanel">Orthophoto</button>
+                <button id="geometryCameraTab" type="button" role="tab" aria-selected="false" aria-controls="geometryCameraPanel" tabindex="-1">Camera</button>
+            </div>
+            <section id="geometryOrthoPanel" class="card">
                 <div class="geometry-preview-header">
                     <h2>Orthophoto</h2>
                     <span
@@ -411,7 +406,7 @@
                 <p class="geometry-instructions">
                     Select Stop Bar or Divider Line mode, then click exactly
                     two points on the orthophoto. Stop-bar points are shown
-                    in red and divider-line points in blue [2][3].
+                    in red and divider-line points in blue.
                 </p>
 
                 <div class="geometry-canvas-wrapper">
@@ -440,6 +435,13 @@
                     </div>
                 </div>
             </section>
+            <section id="geometryCameraPanel" class="card" role="tabpanel" aria-labelledby="geometryCameraTab" hidden>
+                <div class="geometry-preview-header"><h2>Camera lane view</h2></div>
+                <p class="geometry-instructions">Choose Stop Bar or Divider Line, then click two ground points to replace that line. Save Geometry applies your edits.</p>
+                <p id="geometryCameraStatus" class="geometry-instructions" role="status">Load geometry to view the camera.</p>
+                <div class="geometry-camera-wrapper"><canvas id="geometryCameraCanvas" width="1280" height="720" hidden aria-label="Camera lane boundary editor"></canvas></div>
+            </section>
+            </div>
 
         </div>
     </main>
@@ -450,6 +452,7 @@
 </div>
 
 <script src="/static/js/common.js"></script>
-<script src="/static/js/geometry.js"></script>
+<script src="/static/js/geometry.js?v=20261020-website-review"></script>
+<!-- Camera/tab implementation retained in geometry-camera.js for future use. -->
 </body>
 </html>

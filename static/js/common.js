@@ -98,7 +98,26 @@ function formatBytes(bytes) {
     return `${value.toFixed(2)} ${units[exponent]}`;
 }
 
-document.addEventListener(
-    "DOMContentLoaded",
-    setActiveNavigation
-);
+if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", loadNav);
+} else {
+    loadNav();
+}
+
+async function loadNav() {
+    try {
+        const response = await fetch("/static/nav.html", {cache: "no-store"});
+        const html = await response.text();
+        const container = document.getElementById("nav-container");
+        if (!container) return;
+        container.innerHTML = html;
+        const currentPath = window.location.pathname;
+        container.querySelectorAll("nav a").forEach((link) => {
+            if (link.getAttribute("href") === currentPath) {
+                link.classList.add("active");
+            }
+        });
+    } catch (error) {
+        console.error("Could not load nav:", error);
+    }
+}

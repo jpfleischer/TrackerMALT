@@ -5,37 +5,42 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>GeoTIFF Download - TrackerMALT</title>
     <link rel="stylesheet" href="/static/css/style.css">
+    <style>
+        .geotiff-layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 14px; align-items: stretch; }
+        .geotiff-layout .card { margin: 0; }
+        .geotiff-library { display: flex; min-height: 0; flex-direction: column; }
+        .geotiff-page .notice { margin: 0 0 14px; }
+        .geotiff-page .form-grid { gap: 12px; }
+        .geotiff-page small { display: block; margin-top: 5px; }
+        .geotiff-library table { min-width: 0; }
+        .geotiff-library th:nth-child(2), .geotiff-library td:nth-child(2),
+        .geotiff-library th:nth-child(3), .geotiff-library td:nth-child(3) { white-space: nowrap; }
+        .geotiff-library th:nth-child(3), .geotiff-library td:nth-child(3) { text-align: right; }
+        .geotiff-library td:nth-child(2) { color: var(--muted); font-size: 11px; line-height: 1.25; }
+        .geotiff-library td { padding: 9px 7px; }
+        .geotiff-file-name { display: block; overflow-wrap: anywhere; font-weight: 600; }
+        .geotiff-date, .geotiff-time { display: block; }
+        .geotiff-download { width: 30px; height: 30px; padding: 0; font-size: 17px; line-height: 28px; }
+        .geotiff-library #geotiffList { min-height: 0; flex: 1; }
+        .geotiff-library .table-wrapper { height: 100%; max-height: 560px; overflow: auto; border: 1px solid var(--border); }
+        .geotiff-library thead th { position: sticky; top: 0; z-index: 1; }
+        @media (max-width: 900px) { .geotiff-layout { grid-template-columns: 1fr; } }
+        @media (max-height: 760px) { .geotiff-library .table-wrapper { max-height: 390px; } }
+    </style>
 </head>
 
-<body>
+<body class="geotiff-page">
 <div class="app-shell">
-    <header>
-        <h1>TrackerMALT</h1>
-        <p>
-            Traffic video analysis platform for collaborative university research
-        </p>
-    </header>
-
-    <nav>
-        <a href="/analysis">Video Analysis</a>
-        <a href="/jobs-page">Jobs</a>
-        <a href="/results-page">Results</a>
-        <a class="active" href="/geotiff-page">GeoTIFF</a>
-        <a href="/crop-page">Crop</a>
-        <a href="/calibration-page">Calibration</a>
-        <a href="/geometry-page">Geometry</a>
-        <a href="/intersections-page">Intersections</a>
-        <a href="/system-page">System Status</a>
-    </nav>
+    <div id="nav-container"></div>
 
     <main>
+        <h1 class="page-title">GeoTIFF Download</h1>
+        <div class="geotiff-layout">
         <div class="card">
-            <h2>Download Orthophoto GeoTIFF</h2>
-
             <p class="notice">
                 Enter the ImageServer parameters. The server will download and
-                validate the orthophoto, save a copy, and return the GeoTIFF
-                to your computer.
+                validate the orthophoto, then cache matching requests for faster
+                reuse.
             </p>
 
             <form id="geotiffForm">
@@ -183,7 +188,7 @@
             ></div>
         </div>
 
-        <div class="card">
+        <div class="card geotiff-library">
             <h2>Available Orthophotos</h2>
 
             <p class="muted">
@@ -196,7 +201,7 @@
                     class="button-secondary"
                     type="button"
                 >
-                    Load Orthophotos
+                    Refresh
                 </button>
             </div>
 
@@ -206,6 +211,7 @@
                 role="status"
                 aria-live="polite"
             ></div>
+        </div>
         </div>
     </main>
 

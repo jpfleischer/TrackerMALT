@@ -1,6 +1,8 @@
 import io
+import json
 import os
 import re
+import tempfile
 import uuid
 from pathlib import Path
 from urllib.parse import urljoin
@@ -11,8 +13,8 @@ import numpy as np
 import rasterio
 import requests
 import urllib3
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse, StreamingResponse, Response
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
@@ -41,6 +43,7 @@ REQUEST_TIMEOUT = 1800
 JSON_TIMEOUT = 120
 MAX_WIDTH = 15000
 MAX_HEIGHT = 4100
+HTTP_SESSION = requests.Session()
 
 
 def safe_filename(filename: str) -> str:
@@ -243,7 +246,7 @@ def request_image(
     params: dict,
 ) -> requests.Response:
     try:
-        return requests.get(
+        return HTTP_SESSION.get(
             url,
             params=params,
             stream=True,
@@ -251,7 +254,7 @@ def request_image(
             verify=True,
         )
     except requests.exceptions.SSLError:
-        return requests.get(
+        return HTTP_SESSION.get(
             url,
             params=params,
             stream=True,
@@ -265,14 +268,14 @@ def request_json(
     params: dict,
 ) -> requests.Response:
     try:
-        return requests.get(
+        return HTTP_SESSION.get(
             url,
             params=params,
             timeout=(30, JSON_TIMEOUT),
             verify=True,
         )
     except requests.exceptions.SSLError:
-        return requests.get(
+        return HTTP_SESSION.get(
             url,
             params=params,
             timeout=(30, JSON_TIMEOUT),
@@ -281,7 +284,7 @@ def request_json(
 
 
 @router.post("/download")
-async def download_geotiff(
+def download_geotiff(
     imageserver_url: str = Form(DEFAULT_IMAGESERVER),
     bbox: str = Form(
         "-81.753611,24.568889,-81.749722,24.570556"
@@ -339,6 +342,36 @@ async def download_geotiff(
     }
 
     output_path = ORTHO_DIR / output_filename
+    cache_path = output_path.with_suffix(
+        output_path.suffix + ".request.json"
+    )
+    request_identity = {
+        "imageserver_url": imageserver_url,
+        "bbox": [min_lon, min_lat, max_lon, max_lat],
+        "output_sr": output_sr,
+        "width": width,
+        "height": height,
+    }
+
+    if output_path.is_file() and cache_path.is_file():
+        try:
+            cached_identity = json.loads(cache_path.read_text())
+            if cached_identity == request_identity:
+                metadata = read_tiff_metadata(output_path)
+                return FileResponse(
+                    path=str(output_path),
+                    filename=output_filename,
+                    media_type="image/tiff",
+                    headers={
+                        "X-GeoTIFF-Width": str(metadata["width"]),
+                        "X-GeoTIFF-Height": str(metadata["height"]),
+                        "X-GeoTIFF-CRS": metadata["crs"],
+                        "X-GeoTIFF-Cache": "hit",
+                    },
+                )
+        except (OSError, ValueError, HTTPException):
+            pass
+
     temporary_path = ORTHO_DIR / (
         f".{output_filename}."
         f"{uuid.uuid4().hex}.part"
@@ -484,6 +517,13 @@ async def download_geotiff(
             temporary_path,
             output_path,
         )
+        try:
+            cache_path.write_text(
+                json.dumps(request_identity, sort_keys=True)
+            )
+        except OSError:
+            # A cache manifest is an optimization; the GeoTIFF itself is valid.
+            pass
 
         return FileResponse(
             path=str(output_path),
@@ -500,6 +540,7 @@ async def download_geotiff(
                     metadata["height"]
                 ),
                 "X-GeoTIFF-CRS": metadata["crs"],
+                "X-GeoTIFF-Cache": "miss",
             },
         )
 
@@ -728,6 +769,126 @@ async def geotiff_preview(
         )
 
 
+@router.post("/preview-upload")
+async def geotiff_raw_upload_preview(
+    request: Request,
+    filename: str = Query(...),
+):
+    """Accept browser uploads without multipart framing.
+
+    Some forwarded development connections corrupt large multipart bodies.
+    Reading the TIFF as an octet stream avoids that boundary parsing while
+    preserving the existing preview and retained-source behavior.
+    """
+    safe_filename = Path(filename).name
+    if Path(safe_filename).suffix.lower() not in {".tif", ".tiff"}:
+        raise HTTPException(status_code=400, detail="The uploaded file must be .tif or .tiff")
+
+    temporary = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)
+    upload = UploadFile(file=temporary, filename=safe_filename)
+    try:
+        async for chunk in request.stream():
+            temporary.write(chunk)
+        temporary.seek(0)
+        return await geotiff_preview(upload)
+    finally:
+        await upload.close()
+
+
+def preview_response_for_path(
+    source_path: Path,
+    source_id: str,
+) -> Response:
+    with rasterio.open(source_path) as source:
+        full_width = int(source.width)
+        full_height = int(source.height)
+        scale = min(1.0, 1500 / full_width, 900 / full_height)
+        display_width = max(1, int(full_width * scale))
+        display_height = max(1, int(full_height * scale))
+
+        indexes = [1, 2, 3] if source.count >= 3 else [1]
+        bands = source.read(
+            indexes,
+            out_shape=(len(indexes), display_height, display_width),
+            resampling=rasterio.enums.Resampling.average,
+        )
+        if len(indexes) == 1:
+            bands = np.repeat(bands, 3, axis=0)
+
+        rgb = np.moveaxis(bands, 0, 2).astype(np.float32)
+        rgb = np.nan_to_num(rgb, nan=0.0, posinf=0.0, neginf=0.0)
+        low, high = np.percentile(rgb, [1, 99], axis=(0, 1))
+        span = np.maximum(high - low, 1.0)
+        preview = np.clip(
+            (rgb - low.reshape(1, 1, 3))
+            / span.reshape(1, 1, 3)
+            * 255.0,
+            0,
+            255,
+        ).astype(np.uint8)
+
+        success, encoded = cv2.imencode(
+            ".png",
+            cv2.cvtColor(preview, cv2.COLOR_RGB2BGR),
+            [cv2.IMWRITE_PNG_COMPRESSION, 3],
+        )
+        if not success:
+            raise RuntimeError("Could not encode preview")
+        crs = str(source.crs or "")
+
+    # PNG is already encoded in memory. BytesIO iteration would split it at
+    # every newline, causing thousands of tiny asynchronous response chunks.
+    return Response(
+        encoded.tobytes(),
+        media_type="image/png",
+        headers={
+            "X-Source-ID": source_id,
+            "X-Full-Width": str(full_width),
+            "X-Full-Height": str(full_height),
+            "X-Display-Width": str(display_width),
+            "X-Display-Height": str(display_height),
+            "X-Scale-X": str(display_width / full_width),
+            "X-Scale-Y": str(display_height / full_height),
+            "X-CRS": crs,
+            "Cache-Control": "no-store",
+            "Access-Control-Expose-Headers": (
+                "X-Source-ID,X-Full-Width,X-Full-Height,"
+                "X-Display-Width,X-Display-Height,X-Scale-X,X-Scale-Y,X-CRS"
+            ),
+        },
+    )
+
+
+@router.post("/preview-existing")
+def preview_existing_geotiff(
+    relative_path: str = Form(...),
+):
+    requested_path = (ORTHO_DIR / relative_path).resolve()
+    try:
+        requested_path.relative_to(ORTHO_DIR.resolve())
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid GeoTIFF path")
+    if not requested_path.is_file():
+        raise HTTPException(status_code=404, detail="GeoTIFF file not found")
+    if requested_path.suffix.lower() not in {".tif", ".tiff"}:
+        raise HTTPException(status_code=400, detail="Only GeoTIFF files can be cropped")
+
+    source_id = uuid.uuid4().hex
+    source_path = CROP_DIR / f"{source_id}{requested_path.suffix.lower()}"
+    try:
+        try:
+            os.link(requested_path, source_path)
+        except OSError:
+            source_path.symlink_to(requested_path)
+        return preview_response_for_path(source_path, source_id)
+    except Exception as exc:
+        source_path.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=400,
+            detail=f"Could not load server GeoTIFF: {exc}",
+        )
+
+
 @router.post("/crop")
 async def crop_geotiff(
     source_id: str = Form(...),
@@ -772,6 +933,7 @@ async def crop_geotiff(
     )
 
     output_path = output_directory / output_filename
+    temporary_path = output_path.with_name(f".{output_path.name}.{uuid.uuid4().hex}.tmp")
 
     try:
         with rasterio.open(source_path) as source:
@@ -809,12 +971,13 @@ async def crop_geotiff(
             )
 
             with rasterio.open(
-                output_path,
+                temporary_path,
                 "w",
                 **metadata,
             ) as destination:
                 destination.write(data)
 
+        os.replace(temporary_path, output_path)
         result = {
             "status": "success",
             "message": "GeoTIFF crop saved successfully",
@@ -838,15 +1001,15 @@ async def crop_geotiff(
         raise
 
     except Exception as exc:
-        try:
-            output_path.unlink()
-        except OSError:
-            pass
-
         raise HTTPException(
             status_code=400,
             detail=f"Could not crop GeoTIFF: {exc}",
         )
+    finally:
+        try:
+            temporary_path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 @router.get("/files")
@@ -881,10 +1044,16 @@ async def list_geotiff_files():
                     "/api/geotiff/metadata/"
                     f"{relative_path}"
                 ),
+                "size_bytes": path.stat().st_size,
+                "modified_at": int(path.stat().st_mtime),
             }
         )
 
-    return files
+    return sorted(
+        files,
+        key=lambda item: item["modified_at"],
+        reverse=True,
+    )
 
 
 @router.get("/download/{file_path:path}")
@@ -978,6 +1147,11 @@ async def get_geotiff_metadata(
                     "top": dataset.bounds.top,
                 },
                 "transform": list(dataset.transform),
+                "transform_m": (
+                    [float(value) * float(dataset.crs.linear_units_factor[1])
+                     for value in list(dataset.transform)[:6]]
+                    if dataset.crs and dataset.crs.is_projected else None
+                ),
             }
 
     except Exception as exc:

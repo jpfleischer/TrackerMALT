@@ -2,6 +2,11 @@ const loadCropForm = document.getElementById("loadCropForm");
 const loadCropButton = document.getElementById("loadCropButton");
 const saveCropButton = document.getElementById("saveCropButton");
 const resetCropButton = document.getElementById("resetCropButton");
+const zoomOutButton = document.getElementById("cropZoomOut");
+const zoomInButton = document.getElementById("cropZoomIn");
+const zoomResetButton = document.getElementById("cropZoomReset");
+const zoomLabel = document.getElementById("cropZoomLabel");
+const cropCanvasWrapper = document.getElementById("cropCanvasWrapper");
 
 const cropCanvas = document.getElementById("cropCanvas");
 const cropContext = cropCanvas
@@ -26,6 +31,43 @@ let scaleY = 1;
 let firstPoint = null;
 let secondPoint = null;
 let selection = null;
+let zoomLevel = 1;
+
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 5;
+const ZOOM_STEP = 0.25;
+
+
+function setZoom(value, anchorEvent = null) {
+    if (!cropCanvas || !displayWidth || !displayHeight) return;
+
+    const previousZoom = zoomLevel;
+    zoomLevel = clamp(value, MIN_ZOOM, MAX_ZOOM);
+
+    let anchorX = 0.5;
+    let anchorY = 0.5;
+    if (anchorEvent && cropCanvasWrapper) {
+        const bounds = cropCanvasWrapper.getBoundingClientRect();
+        anchorX = (anchorEvent.clientX - bounds.left + cropCanvasWrapper.scrollLeft)
+            / (displayWidth * previousZoom);
+        anchorY = (anchorEvent.clientY - bounds.top + cropCanvasWrapper.scrollTop)
+            / (displayHeight * previousZoom);
+    }
+
+    cropCanvas.style.width = `${Math.round(displayWidth * zoomLevel)}px`;
+    cropCanvas.style.height = `${Math.round(displayHeight * zoomLevel)}px`;
+    zoomLabel.textContent = `${Math.round(zoomLevel * 100)}%`;
+    zoomOutButton.disabled = zoomLevel <= MIN_ZOOM;
+    zoomInButton.disabled = zoomLevel >= MAX_ZOOM;
+
+    if (anchorEvent && cropCanvasWrapper) {
+        const bounds = cropCanvasWrapper.getBoundingClientRect();
+        cropCanvasWrapper.scrollLeft = anchorX * displayWidth * zoomLevel
+            - (anchorEvent.clientX - bounds.left);
+        cropCanvasWrapper.scrollTop = anchorY * displayHeight * zoomLevel
+            - (anchorEvent.clientY - bounds.top);
+    }
+}
 
 
 function clamp(value, minimum, maximum) {
@@ -260,14 +302,14 @@ function handleCanvasClick(event) {
 }
 
 
-function loadPreview() {
+function loadPreview(serverPath = "") {
     const fileInput =
         document.getElementById("sourceTiff");
 
     const message =
         document.getElementById("loadMessage");
 
-    if (!fileInput || !fileInput.files.length) {
+    if (!serverPath && (!fileInput || !fileInput.files.length)) {
         showMessage(
             message,
             "Select a GeoTIFF first.",
@@ -276,10 +318,14 @@ function loadPreview() {
         return;
     }
 
-    sourceFile = fileInput.files[0];
-
     const formData = new FormData();
-    formData.append("source_file", sourceFile);
+    if (serverPath) {
+        formData.append("relative_path", serverPath);
+        const option = document.getElementById("serverTiff").selectedOptions[0];
+        sourceFile = {name: option ? option.textContent : serverPath};
+    } else {
+        sourceFile = fileInput.files[0];
+    }
 
     const progressContainer =
         document.getElementById("loadProgressContainer");
@@ -295,15 +341,22 @@ function loadPreview() {
 
     progressContainer.style.display = "block";
     progressBar.style.width = "0%";
-    progressLabel.textContent =
-        "Uploading GeoTIFF for preview";
+    progressLabel.textContent = serverPath
+        ? "Preparing server GeoTIFF preview"
+        : "Uploading GeoTIFF for preview";
 
     const request = new XMLHttpRequest();
 
     request.open(
         "POST",
-        "/api/geotiff/preview"
+        serverPath
+            ? "/api/geotiff/preview-existing"
+            : `/api/geotiff/preview-upload?filename=${encodeURIComponent(sourceFile.name)}`
     );
+
+    if (!serverPath) {
+        request.setRequestHeader("Content-Type", "application/octet-stream");
+    }
 
     request.responseType = "blob";
     request.timeout = 300000;
@@ -329,7 +382,7 @@ function loadPreview() {
 
     request.onload = () => {
         loadCropButton.disabled = false;
-        loadCropButton.textContent = "Load GeoTIFF";
+        loadCropButton.textContent = "Load preview";
 
         if (
             request.status < 200
@@ -414,6 +467,7 @@ function loadPreview() {
         previewImage.onload = () => {
             cropCanvas.width = displayWidth;
             cropCanvas.height = displayHeight;
+            setZoom(1);
 
             cropPreviewCard.style.display = "block";
 
@@ -452,7 +506,7 @@ function loadPreview() {
 
     request.onerror = () => {
         loadCropButton.disabled = false;
-        loadCropButton.textContent = "Load GeoTIFF";
+        loadCropButton.textContent = "Load preview";
         progressContainer.style.display = "none";
 
         showMessage(
@@ -464,7 +518,7 @@ function loadPreview() {
 
     request.ontimeout = () => {
         loadCropButton.disabled = false;
-        loadCropButton.textContent = "Load GeoTIFF";
+        loadCropButton.textContent = "Load preview";
         progressContainer.style.display = "none";
 
         showMessage(
@@ -474,7 +528,22 @@ function loadPreview() {
         );
     };
 
-    request.send(formData);
+    request.send(serverPath ? formData : sourceFile);
+}
+
+async function loadServerOrthophotos() {
+    const select = document.getElementById("serverTiff");
+    try {
+        const files = await fetchJson("/api/geotiff/files");
+        select.innerHTML = '<option value="">Select a server orthophoto</option>'
+            + files.map((file) => `
+                <option value="${escapeHtml(file.relative_path)}">
+                    ${escapeHtml(file.filename)}
+                </option>`).join("");
+    } catch (error) {
+        select.innerHTML = '<option value="">Could not load server files</option>';
+        showMessage(document.getElementById("loadMessage"), error.message, "error");
+    }
 }
 
 
@@ -776,10 +845,36 @@ if (loadCropForm) {
         "submit",
         (event) => {
             event.preventDefault();
-            loadPreview();
+            const sourceMode = document.querySelector(
+                'input[name="crop_source"]:checked'
+            ).value;
+            if (sourceMode === "server") {
+                const serverPath = document.getElementById("serverTiff").value;
+                if (!serverPath) {
+                    showMessage(
+                        document.getElementById("loadMessage"),
+                        "Select a server orthophoto first.",
+                        "error"
+                    );
+                    return;
+                }
+                loadPreview(serverPath);
+            } else {
+                loadPreview();
+            }
         }
     );
 }
+
+document.querySelectorAll('input[name="crop_source"]').forEach((input) => {
+    input.addEventListener("change", () => {
+        const useServer = input.value === "server" && input.checked;
+        if (!input.checked) return;
+        document.getElementById("serverSourceField").hidden = !useServer;
+        document.getElementById("computerSourceField").hidden = useServer;
+        showMessage(document.getElementById("loadMessage"), "", "info");
+    });
+});
 
 if (cropCanvas) {
     cropCanvas.addEventListener(
@@ -795,9 +890,20 @@ if (resetCropButton) {
     );
 }
 
+zoomOutButton.addEventListener("click", () => setZoom(zoomLevel - ZOOM_STEP));
+zoomInButton.addEventListener("click", () => setZoom(zoomLevel + ZOOM_STEP));
+zoomResetButton.addEventListener("click", () => setZoom(1));
+cropCanvasWrapper.addEventListener("wheel", (event) => {
+    if (!previewImage) return;
+    event.preventDefault();
+    setZoom(zoomLevel + (event.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP), event);
+}, {passive: false});
+
 if (saveCropButton) {
     saveCropButton.addEventListener(
         "click",
         saveCrop
     );
 }
+
+loadServerOrthophotos();

@@ -1,83 +1,64 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Intersections - TrackerMALT</title>
     <link rel="stylesheet" href="/static/css/style.css">
+    <style>
+        .overview-controls { display: grid; grid-template-columns: minmax(220px, 380px) auto; align-items: end; gap: 10px; }
+        .overview-summary { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+        .summary-chip { padding: 5px 9px; border-radius: 12px; background: #eef3f7; font-size: 12px; }
+        .approach-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+        .approach-card { overflow: hidden; border: 1px solid var(--border); border-radius: 4px; background: white; }
+        .approach-card header { display: flex; justify-content: space-between; align-items: center; padding: 13px 15px; border-bottom: 1px solid var(--border); }
+        .approach-card h3 { margin: 0; color: var(--navy); font-size: 15px; }
+        .approach-images { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .image-preview { position: relative; display: flex; align-items: center; justify-content: center; height: 220px; border-right: 1px solid var(--border); background: #edf1f4; }
+        .image-preview:last-child { border-right: 0; }
+        .image-preview img { width: 100%; height: 100%; object-fit: contain; }
+        .image-label { position: absolute; top: 7px; left: 7px; padding: 4px 6px; background: rgba(0, 38, 77, .85); color: white; font-size: 10px; }
+        .ortho-empty { color: var(--muted); font-size: 12px; }
+        .approach-body { padding: 14px 15px; }
+        .setup-status { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 12px; }
+        .setup-item { padding: 5px 8px; border-radius: 12px; background: #f0f2f4; color: var(--muted); font-size: 11px; }
+        .setup-item.ready { background: #dcecdf; color: #1a5c2e; }
+        .setup-item strong { margin-left: 3px; }
+        .video-list { max-height: 130px; margin: 7px 0 0; padding-left: 20px; overflow: auto; font-size: 12px; }
+        .video-list li { margin: 4px 0; overflow-wrap: anywhere; }
+        .approach-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 13px; }
+        .approach-links a { padding: 7px 10px; border: 1px solid var(--border); border-radius: 3px; color: var(--navy); font-size: 12px; text-decoration: none; }
+        .approach-links a:hover { background: #eef4f9; }
+        .approach-links .ortho-download { margin-top: 0; }
+        .ortho-download { display: inline-flex; align-items: center; gap: 6px; margin-top: 9px; padding: 6px 9px; border: 1px solid var(--navy); border-radius: 3px; color: var(--navy); font-size: 12px; text-decoration: none; }
+        .ortho-download:hover { background: #eef4f9; }
+        .video-details summary { cursor: pointer; color: var(--navy); font-size: 12px; }
+        @media (max-width: 780px) { .approach-grid { grid-template-columns: 1fr; } }
+        @media (max-width: 600px) { .approach-images { grid-template-columns: 1fr; } .image-preview { border-right: 0; border-bottom: 1px solid var(--border); } }
+        @media (max-width: 520px) { .overview-controls { grid-template-columns: 1fr; } .setup-status { grid-template-columns: 1fr; } }
+    </style>
 </head>
-
 <body>
-    <div class="app-shell">
-        <header>
-            <h1>TrackerMALT</h1>
-            <p>Traffic video analysis platform for collaborative university research</p>
-        </header>
-
-        <nav>
-            <a href="/analysis">Video Analysis</a>
-            <a href="/jobs-page">Jobs</a>
-            <a href="/results-page">Results</a>
-            <a href="/geotiff-page">GeoTIFF</a>
-            <a href="/crop-page">Crop</a>
-            <a href="/calibration-page">Calibration</a>
-            <a href="/geometry-page">Geometry</a>
-            <a class="active" href="/intersections-page">Intersections</a>
-            <a href="/system-page">System Status</a>
-        </nav>
-
-        <main>
-            <div class="card">
-                <h2>Create Intersection</h2>
-
-                <form id="intersectionForm">
-                    <div class="form-grid">
-                        <div class="form-group">
-                            <label for="intersectionId">Intersection ID</label>
-                            <input id="intersectionId" type="text" required>
-                        </div>
-
-                        <div class="form-group">
-                            <label for="intersectionName">Name</label>
-                            <input id="intersectionName" type="text" required>
-                        </div>
-
-                        <div class="form-group">
-                            <label for="approachId">Approach ID</label>
-                            <input id="approachId" type="text" value="toward_cam_main">
-                        </div>
-
-                        <div class="form-group">
-                            <label for="orthoFile">Orthophoto</label>
-                            <input id="orthoFile" type="file" accept=".tif,.tiff" required>
-                        </div>
-                    </div>
-
-                    <div class="button-row">
-                        <button type="submit">
-                            Create Intersection
-                        </button>
-                    </div>
-                </form>
-
-                <div id="intersectionMessage" class="message"></div>
+<div class="app-shell">
+    <div id="nav-container"></div>
+    <main>
+        <h1 class="page-title">Intersection Overview</h1>
+        <section class="card">
+            <div class="overview-controls">
+                <div class="form-group">
+                    <label for="overviewIntersectionId">Intersection</label>
+                    <select id="overviewIntersectionId"><option value="">Select an intersection</option></select>
+                </div>
+                <button id="loadOverviewButton" type="button">Load overview</button>
             </div>
-
-            <div class="card">
-                <h2>Registered Intersections</h2>
-
-                <button id="loadIntersectionsButton" class="button-secondary">
-                    Load Intersections
-                </button>
-
-                <div id="intersectionList" class="message"></div>
-            </div>
-        </main>
-    </div>
-
-    <script src="/static/js/common.js"></script>
-    <script src="/static/js/intersections.js"></script>
+            <div id="overviewMessage" class="message"></div>
+            <div id="overviewSummary" class="overview-summary"></div>
+        </section>
+        <div id="approachGrid" class="approach-grid"></div>
+    </main>
+    <footer>TrackerMALT collaborative research platform</footer>
+</div>
+<script src="/static/js/common.js"></script>
+<script src="/static/js/intersections.js?v=20261020-website-review"></script>
 </body>
-
 </html>

@@ -10,7 +10,6 @@ const dividerList = document.getElementById("dividerPointList");
 const undoBtn = document.getElementById("undoGeometryPointButton");
 const clearBtn = document.getElementById("clearGeometryButton");
 const saveBtn = document.getElementById("saveGeometryButton");
-const loadBtn = document.getElementById("loadGeometryButton");
 const noteInput = document.getElementById("geometryNote");
 const geometryMessage = document.getElementById("geometryMessage");
 const geometryStatus = document.getElementById("geometryStatus");
@@ -23,17 +22,31 @@ let fullWidth = 0;
 let fullHeight = 0;
 let scaleX = 1;
 let scaleY = 1;
+let geometrySelectionVersion = 0;
+let geometryGrid = null;
 
 let currentMode = "stopbar";
 let stopbarPoints = [];
 let dividerPoints = [];
+let registeredIntersectionApproaches = new Set();
+let knownIntersectionApproaches = [];
+
+function intersectionApproachKey(intersectionId, approachId) {
+    return `${intersectionId}\u0000${approachId}`;
+}
 
 const COLOR_STOPBAR = "#d7191c";
 const COLOR_DIVIDER = "#225ea8";
 
 if (loadOrthoButton) {
-    loadOrthoButton.addEventListener("click", loadGeometryImage);
+    loadOrthoButton.addEventListener("click", loadRegisteredGeometryImage);
 }
+
+intersectionIdInput.addEventListener("change", () => {
+    invalidateGeometryMap();
+    populateGeometryApproaches();
+});
+approachIdInput.addEventListener("change", invalidateGeometryMap);
 
 if (stopbarModeBtn) {
     stopbarModeBtn.addEventListener("click", () => setMode("stopbar"));
@@ -57,10 +70,6 @@ if (clearBtn) {
 
 if (saveBtn) {
     saveBtn.addEventListener("click", saveGeometry);
-}
-
-if (loadBtn) {
-    loadBtn.addEventListener("click", loadSavedGeometry);
 }
 
 function setMode(mode) {
@@ -149,6 +158,7 @@ function drawCanvas() {
 
     drawLineAndPoints(stopbarPoints, COLOR_STOPBAR);
     drawLineAndPoints(dividerPoints, COLOR_DIVIDER);
+    if (typeof drawGeometryCamera === "function") drawGeometryCamera();
 }
 
 function handleCanvasClick(event) {
@@ -160,13 +170,9 @@ function handleCanvasClick(event) {
     const canvasScaleX = canvas.width / rect.width;
     const canvasScaleY = canvas.height / rect.height;
 
-    const dispX = Math.round(
-        (event.clientX - rect.left) * canvasScaleX
-    );
-
-    const dispY = Math.round(
-        (event.clientY - rect.top) * canvasScaleY
-    );
+    // Match the desktop pairer: round once, in full-resolution map pixels.
+    const dispX = (event.clientX - rect.left) * canvasScaleX;
+    const dispY = (event.clientY - rect.top) * canvasScaleY;
 
     const fullX = Math.round(dispX / scaleX);
     const fullY = Math.round(dispY / scaleY);
@@ -174,27 +180,13 @@ function handleCanvasClick(event) {
     const point = { dispX, dispY, fullX, fullY };
 
     if (currentMode === "stopbar") {
-        if (stopbarPoints.length < 2) {
-            stopbarPoints.push(point);
-        } else {
-            showMessage(
-                geometryMessage,
-                "Stop bar already has 2 points. Undo or clear first.",
-                "error"
-            );
-            return;
-        }
+        stopbarPoints = stopbarPoints.length === 2
+            ? [point]
+            : [...stopbarPoints, point];
     } else {
-        if (dividerPoints.length < 2) {
-            dividerPoints.push(point);
-        } else {
-            showMessage(
-                geometryMessage,
-                "Divider line already has 2 points. Undo or clear first.",
-                "error"
-            );
-            return;
-        }
+        dividerPoints = dividerPoints.length === 2
+            ? [point]
+            : [...dividerPoints, point];
     }
 
     updateUI();
@@ -222,6 +214,26 @@ function clearGeometry() {
     showMessage(geometryMessage, "Geometry cleared.", "info");
 }
 
+function invalidateGeometryMap() {
+    geometrySelectionVersion++;
+    geometryGrid = null;
+    if (typeof resetGeometryCamera === "function") resetGeometryCamera();
+    geometrySourceId = null;
+    geometryImage = null;
+    stopbarPoints = [];
+    dividerPoints = [];
+    sourceFileInput.value = "";
+    canvas.style.display = "none";
+    const placeholder = document.getElementById("geometryCanvasPlaceholder");
+    if (placeholder) placeholder.style.display = "block";
+    const progress = document.getElementById("loadProgressContainer");
+    if (progress) progress.style.display = "none";
+    loadOrthoButton.disabled = false;
+    loadOrthoButton.textContent = "Load Geometry";
+    if (geometryStatus) geometryStatus.textContent = "Load the selected approach's map";
+    updateUI();
+}
+
 function loadGeometryImage() {
     if (!sourceFileInput || !sourceFileInput.files.length) {
         showMessage(
@@ -233,6 +245,8 @@ function loadGeometryImage() {
     }
 
     const file = sourceFileInput.files[0];
+    invalidateGeometryMap();
+    const version = geometrySelectionVersion;
     const formData = new FormData();
     formData.append("source_file", file);
 
@@ -266,6 +280,7 @@ function loadGeometryImage() {
     request.timeout = 300000;
 
     request.upload.addEventListener("progress", (event) => {
+        if (version !== geometrySelectionVersion) return;
         if (!event.lengthComputable || !progressBar || !progressLabel) {
             return;
         }
@@ -279,8 +294,9 @@ function loadGeometryImage() {
     });
 
     request.onload = () => {
+        if (version !== geometrySelectionVersion) return;
         loadOrthoButton.disabled = false;
-        loadOrthoButton.textContent = "Load Orthophoto";
+        loadOrthoButton.textContent = "Load Geometry";
 
         if (request.status < 200 || request.status >= 300) {
             readBlobError(
@@ -343,12 +359,18 @@ function loadGeometryImage() {
             return;
         }
 
+        geometryGrid = JSON.parse(request.getResponseHeader("X-Ortho-Grid") || "null");
+
         const previewUrl =
             window.URL.createObjectURL(request.response);
 
         geometryImage = new Image();
 
         geometryImage.onload = () => {
+            if (version !== geometrySelectionVersion) {
+                window.URL.revokeObjectURL(previewUrl);
+                return;
+            }
             canvas.width = displayWidth;
             canvas.height = displayHeight;
             canvas.style.display = "block";
@@ -371,6 +393,7 @@ function loadGeometryImage() {
 
             updateUI();
             drawCanvas();
+            loadSavedGeometry({onlyIfUnedited:true});
 
             if (progressBar) {
                 progressBar.style.width = "100%";
@@ -397,6 +420,10 @@ function loadGeometryImage() {
         };
 
         geometryImage.onerror = () => {
+            if (version !== geometrySelectionVersion) {
+                window.URL.revokeObjectURL(previewUrl);
+                return;
+            }
             showMessage(
                 loadMessage,
                 "The preview image could not be displayed.",
@@ -410,8 +437,9 @@ function loadGeometryImage() {
     };
 
     request.onerror = () => {
+        if (version !== geometrySelectionVersion) return;
         loadOrthoButton.disabled = false;
-        loadOrthoButton.textContent = "Load Orthophoto";
+        loadOrthoButton.textContent = "Load Geometry";
 
         if (progressContainer) {
             progressContainer.style.display = "none";
@@ -425,8 +453,9 @@ function loadGeometryImage() {
     };
 
     request.ontimeout = () => {
+        if (version !== geometrySelectionVersion) return;
         loadOrthoButton.disabled = false;
-        loadOrthoButton.textContent = "Load Orthophoto";
+        loadOrthoButton.textContent = "Load Geometry";
 
         if (progressContainer) {
             progressContainer.style.display = "none";
@@ -440,6 +469,99 @@ function loadGeometryImage() {
     };
 
     request.send(formData);
+}
+
+async function loadIntersectionOptions() {
+    try {
+        const [intersections, options] = await Promise.all([
+            fetchJson("/api/intersections"),
+            fetchJson("/api/intersections/options"),
+        ]);
+        registeredIntersectionApproaches = new Set(
+            intersections.map((item) => intersectionApproachKey(
+                String(item.intersection_id), String(item.approach_id)
+            ))
+        );
+        knownIntersectionApproaches = options;
+        const names = new Map(intersections.map(item => [String(item.intersection_id), String(item.name || "")]));
+        const ids = [...new Set(options.map(item => String(item.intersection_id)))]
+            .sort((a, b) => a.localeCompare(b, undefined, {numeric: true}));
+        intersectionIdInput.innerHTML = '<option value="">Select intersection</option>'
+            + ids.map(id => `<option value="${escapeHtml(id)}">Intersection ${escapeHtml(id)}${names.get(id) ? ` · ${escapeHtml(names.get(id))}` : ""}</option>`).join("");
+        const requested = new URLSearchParams(window.location.search);
+        if (ids.includes(requested.get("intersection_id"))) {
+            intersectionIdInput.value = requested.get("intersection_id");
+        }
+        populateGeometryApproaches(requested.get("approach_id"));
+    } catch (error) {
+        showMessage(loadMessage, error.message, "error");
+    }
+}
+
+function populateGeometryApproaches(requested = null) {
+    const previous = typeof requested === "string" ? requested : approachIdInput.value;
+    const intersectionId = intersectionIdInput.value;
+    const approaches = [...new Set(knownIntersectionApproaches
+        .filter(item => String(item.intersection_id) === intersectionId)
+        .map(item => String(item.approach_id)))].sort();
+    approachIdInput.innerHTML = '<option value="">Select approach</option>'
+        + approaches.map(id => `<option value="${escapeHtml(id)}">${escapeHtml(id)}</option>`).join("");
+    approachIdInput.disabled = !approaches.length;
+    if (approaches.includes(previous)) approachIdInput.value = previous;
+    else if (approaches.length === 1) approachIdInput.value = approaches[0];
+}
+
+async function loadRegisteredGeometryImage() {
+    const intersectionId = intersectionIdInput.value.trim();
+    const approachId = approachIdInput.value.trim();
+    if (!intersectionId) {
+        showMessage(loadMessage, "Enter an intersection number first.", "error");
+        return;
+    }
+    if (!approachId) {
+        showMessage(loadMessage, "Enter an approach first.", "error");
+        return;
+    }
+    if (!registeredIntersectionApproaches.has(
+        intersectionApproachKey(intersectionId, approachId)
+    )) {
+        showMessage(
+            loadMessage,
+            "This intersection and approach have no registered GeoTIFF. Register it on Calibration first.",
+            "error"
+        );
+        return;
+    }
+
+    invalidateGeometryMap();
+    const version = geometrySelectionVersion;
+    loadOrthoButton.disabled = true;
+    loadOrthoButton.textContent = "Fetching";
+    try {
+        const query = `approach_id=${encodeURIComponent(approachId)}`;
+        const record = await fetchJson(
+            `/api/intersections/${encodeURIComponent(intersectionId)}?${query}`,
+            {cache: "no-store"}
+        );
+        const cacheVersion = encodeURIComponent(record.created_at || Date.now());
+        const response = await fetch(
+            `/api/intersections/${encodeURIComponent(intersectionId)}/ortho?${query}&v=${cacheVersion}`,
+            {cache: "no-store"}
+        );
+        if (!response.ok) throw new Error("Could not load the registered GeoTIFF.");
+        const blob = await response.blob();
+        if (version !== geometrySelectionVersion) return;
+        const file = new File([blob], record.ortho_filename, {type: blob.type});
+        const transfer = new DataTransfer();
+        transfer.items.add(file);
+        sourceFileInput.files = transfer.files;
+        loadGeometryImage();
+    } catch (error) {
+        if (version !== geometrySelectionVersion) return;
+        loadOrthoButton.disabled = false;
+        loadOrthoButton.textContent = "Load Geometry";
+        showMessage(loadMessage, error.message, "error");
+    }
 }
 
 async function saveGeometry() {
@@ -503,7 +625,8 @@ async function saveGeometry() {
     }
 }
 
-async function loadSavedGeometry() {
+async function loadSavedGeometry(options = {}) {
+    const pointsBefore = JSON.stringify([stopbarPoints, dividerPoints]);
     const intersectionId = intersectionIdInput.value.trim();
     const approachId = approachIdInput.value.trim();
 
@@ -525,16 +648,29 @@ async function loadSavedGeometry() {
         return;
     }
 
-    if (loadBtn) {
-        loadBtn.disabled = true;
-        loadBtn.textContent = "Loading";
-    }
-
+    const version = geometrySelectionVersion;
     try {
         const data = await fetchJson(
             `/api/geometry/${encodeURIComponent(intersectionId)}`
-            + `/${encodeURIComponent(approachId)}`
+            + `/${encodeURIComponent(approachId)}?source_id=${encodeURIComponent(geometrySourceId)}`
         );
+        if (version !== geometrySelectionVersion) return;
+
+        if (options.onlyIfUnedited && JSON.stringify([stopbarPoints, dividerPoints]) !== pointsBefore) return;
+
+        const savedPoints = [
+            ...(data.stopbar_points_px || []),
+            ...(data.divider_points_px || []),
+        ];
+        const fitsLoadedImage = savedPoints.every(
+            point => point[0] >= 0 && point[1] >= 0
+                && point[0] < fullWidth && point[1] < fullHeight
+        );
+        if (!fitsLoadedImage) {
+            throw new Error(
+                "Saved points belong to a different orthophoto. Replace the registered GeoTIFF in Calibration or redraw the points on this map."
+            );
+        }
 
         stopbarPoints = (data.stopbar_points_px || []).map(p => ({
             fullX: p[0],
@@ -559,17 +695,12 @@ async function loadSavedGeometry() {
 
         showMessage(
             geometryMessage,
-            "Saved geometry loaded from ClickHouse.",
+            "Saved geometry points loaded from ClickHouse.",
             "success"
         );
 
     } catch (error) {
         showMessage(geometryMessage, error.message, "error");
-    } finally {
-        if (loadBtn) {
-            loadBtn.disabled = false;
-            loadBtn.textContent = "Load Saved";
-        }
     }
 }
 
@@ -603,4 +734,5 @@ function readBlobError(blob, element, fallback) {
     reader.readAsText(blob);
 }
 
+loadIntersectionOptions();
 updateUI();

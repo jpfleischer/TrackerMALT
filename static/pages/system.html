@@ -1,50 +1,42 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>System Status - TrackerMALT</title>
+    <title>System Monitor - TrackerMALT</title>
     <link rel="stylesheet" href="/static/css/style.css">
+    <style>
+        .monitor-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+        .monitor-title .page-title, .monitor-title .button-row { margin: 0; }
+        .monitor-stale .system-metric strong { color: var(--muted); }
+        .monitor-summary { margin-top: 14px; }
+        .monitor-summary .system-metric strong { font-size: 17px; }
+        .monitor-note { margin: 7px 0 0; font-size: 12px; }
+        @media (max-width: 600px) { .monitor-title { align-items: stretch; flex-direction: column; } }
+    </style>
 </head>
-
 <body>
     <div class="app-shell">
-        <header>
-            <h1>TrackerMALT</h1>
-            <p>Traffic video analysis platform for collaborative university research</p>
-        </header>
-
-        <nav>
-            <a href="/analysis">Video Analysis</a>
-            <a href="/jobs-page">Jobs</a>
-            <a href="/results-page">Results</a>
-            <a href="/geotiff-page">GeoTIFF</a>
-            <a href="/crop-page">Crop</a>
-            <a href="/calibration-page">Calibration</a>
-            <a href="/geometry-page">Geometry</a>
-            <a href="/intersections-page">Intersections</a>
-            <a class="active" href="/system-page">System Status</a>
-        </nav>
-
-        <main>
-            <div class="card">
-                <h2>System Status</h2>
-
-                <div id="systemMessage" class="message">
-                    Checking services...
-                </div>
-
+        <div id="nav-container"></div>
+        <main id="monitorMain">
+            <div class="monitor-title">
+                <h1 class="page-title">System Monitor</h1>
                 <div class="button-row">
-                    <button id="refreshSystemButton" class="button-secondary" type="button">
-                        Refresh Status
-                    </button>
+                    <button id="refreshSystemButton" class="button-secondary button-small" type="button">Refresh</button>
                 </div>
+            </div>
+            <div class="card summary-card">
+                <p id="lastChecked" class="muted">Not checked yet</p>
+                <div class="system-metric-grid monitor-summary">
+                    <div class="system-metric"><span class="system-metric-label">Queue</span><strong id="queueSummary">—</strong></div>
+                    <div class="system-metric"><span class="system-metric-label">Disk free</span><strong id="storageFree">—</strong></div>
+                    <div class="system-metric"><span class="system-metric-label">API uptime</span><strong id="apiUptime">—</strong></div>
+                </div>
+                <p class="muted monitor-note">Automatically refreshes every 30 seconds while this tab is visible.</p>
             </div>
 
             <div class="card">
                 <h2>Current Services</h2>
-
                 <div class="table-wrapper">
                     <table>
                         <thead>
@@ -52,32 +44,103 @@
                                 <th>Service</th>
                                 <th>Purpose</th>
                                 <th>Status</th>
+                                <th>Details</th>
                             </tr>
                         </thead>
-
                         <tbody>
                             <tr>
                                 <td>FastAPI</td>
                                 <td>Website and API</td>
                                 <td id="apiStatus">Checking</td>
+                                <td id="apiDetails">System status request</td>
                             </tr>
-
                             <tr>
                                 <td>RabbitMQ</td>
                                 <td>Video processing queue</td>
                                 <td id="rabbitStatus">Checking</td>
+                                <td id="rabbitDetails">Waiting for response</td>
                             </tr>
-
                             <tr>
                                 <td>ClickHouse</td>
                                 <td>Tracking data storage</td>
-                                <td id="clickhouseStatus">Not checked</td>
+                                <td id="clickhouseStatus">Checking</td>
+                                <td id="clickhouseDetails">Waiting for response</td>
                             </tr>
-
                             <tr>
                                 <td>TrackerMALT Worker</td>
                                 <td>YOLO video processing</td>
-                                <td id="trackerStatus">Not checked</td>
+                                <td id="trackerStatus">Checking</td>
+                                <td id="trackerDetails">Waiting for consumer</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="card">
+                <h2>Tracking Database</h2>
+                <div class="system-metric-grid">
+                    <div class="system-metric">
+                        <span class="system-metric-label">Trajectory rows</span>
+                        <strong id="trajectoryRows">—</strong>
+                    </div>
+                    <div class="system-metric">
+                        <span class="system-metric-label">Processed videos</span>
+                        <strong id="processedVideos">—</strong>
+                    </div>
+                    <div class="system-metric">
+                        <span class="system-metric-label">Intersections</span>
+                        <strong id="intersectionCount">—</strong>
+                    </div>
+                    <div class="system-metric">
+                        <span class="system-metric-label">Latest observation</span>
+                        <strong id="latestObservation">—</strong>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <h2>Intersection Setup</h2>
+                <div class="system-metric-grid">
+                    <div class="system-metric"><span class="system-metric-label">Registered</span><strong id="registeredIntersections">—</strong></div>
+                    <div class="system-metric"><span class="system-metric-label">Calibrated</span><strong id="calibratedIntersections">—</strong></div>
+                    <div class="system-metric"><span class="system-metric-label">With geometry</span><strong id="geometryIntersections">—</strong></div>
+                    <div class="system-metric"><span class="system-metric-label">Orthophoto files</span><strong id="orthophotoFiles">—</strong></div>
+                </div>
+            </div>
+
+            <div class="card">
+                <h2>Processing Activity</h2>
+                <div class="table-wrapper">
+                    <table>
+                        <thead>
+                            <tr><th>Metric</th><th>Value</th><th>Meaning</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td>Videos waiting</td>
+                                <td id="inputQueueMessages">—</td>
+                                <td>Messages waiting in the processing queue</td>
+                            </tr>
+                            <tr>
+                                <td>Worker consumers</td>
+                                <td id="workerConsumers">—</td>
+                                <td>Workers currently listening for videos</td>
+                            </tr>
+                            <tr>
+                                <td>Jobs recorded</td>
+                                <td id="sessionJobs">—</td>
+                                <td id="sessionJobDetails">Queued, active, and completed submissions</td>
+                            </tr>
+                            <tr>
+                                <td>Retained upload files</td>
+                                <td id="uploadedFiles">—</td>
+                                <td>Files in the shared uploads directory</td>
+                            </tr>
+                            <tr>
+                                <td>Generated result files</td>
+                                <td id="resultFiles">—</td>
+                                <td>Files in the tracking output directory</td>
                             </tr>
                         </tbody>
                     </table>
@@ -86,42 +149,22 @@
 
             <div class="card">
                 <h2>System Information</h2>
-
                 <div class="table-wrapper">
                     <table>
                         <tbody>
-                            <tr>
-                                <td>API endpoint</td>
-                                <td>/health</td>
-                            </tr>
-
-                            <tr>
-                                <td>Input queue</td>
-                                <td>video_filename2</td>
-                            </tr>
-
-                            <tr>
-                                <td>Log queue</td>
-                                <td>logs</td>
-                            </tr>
-
-                            <tr>
-                                <td>ClickHouse database</td>
-                                <td>trajectories</td>
-                            </tr>
+                            <tr><td>Input queue</td><td id="inputQueueName">—</td></tr>
+                            <tr><td>Log queue</td><td id="logQueueName">—</td></tr>
+                            <tr><td>ClickHouse target</td><td id="clickhouseTarget">—</td></tr>
+                            <tr><td>Shared storage</td><td id="storageUsage">—</td></tr>
+                            <tr><td>Status response time</td><td id="statusResponseTime">—</td></tr>
                         </tbody>
                     </table>
                 </div>
             </div>
         </main>
-
-        <footer>
-            TrackerMALT collaborative research platform
-        </footer>
+        <footer>TrackerMALT collaborative research platform</footer>
     </div>
-
     <script src="/static/js/common.js"></script>
-    <script src="/static/js/system.js"></script>
+    <script src="/static/js/system.js?v=20261019-monitor-quiet"></script>
 </body>
-
 </html>

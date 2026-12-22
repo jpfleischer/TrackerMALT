@@ -233,9 +233,13 @@ function handleGeotiffDownload(event) {
             filename
         );
 
+        const cacheHit = request.getResponseHeader("X-GeoTIFF-Cache") === "hit";
+
         showMessage(
             message,
-            `GeoTIFF downloaded to your computer as ${filename}.`,
+            cacheHit
+                ? `Downloaded cached ${filename}. No ImageServer regeneration was needed.`
+                : `GeoTIFF generated and downloaded as ${filename}. Future identical requests will use the cache.`,
             "success"
         );
 
@@ -335,46 +339,31 @@ async function loadGeotiffFiles() {
                 file.filename || ""
             );
 
-            const relativePath = escapeHtml(
-                file.relative_path || ""
-            );
-
             const downloadUrl = encodeURI(
                 file.download_url || ""
             );
 
-            const metadataUrl = encodeURI(
-                file.metadata_url || ""
-            );
+            const size = formatFileSize(file.size_bytes);
+            const modified = formatModifiedTime(file.modified_at);
 
             return `
                 <tr>
-                    <td>${filename}</td>
-                    <td>${relativePath}</td>
+                    <td>
+                        <span class="geotiff-file-name">${filename}</span>
+                    </td>
+                    <td>${modified}</td>
+                    <td>${size}</td>
                     <td>
                         <a href="${downloadUrl}">
                             <button
                                 type="button"
-                                class="button-small"
+                                class="geotiff-download"
+                                title="Download ${filename}"
+                                aria-label="Download ${filename}"
                             >
-                                Download TIFF
+                                &#8595;
                             </button>
                         </a>
-                        ${metadataUrl
-                    ? `
-                                    <a href="${metadataUrl}"
-                                       target="_blank"
-                                       rel="noopener">
-                                        <button
-                                            type="button"
-                                            class="button-secondary button-small"
-                                        >
-                                            Metadata
-                                        </button>
-                                    </a>
-                                  `
-                    : ""
-                }
                     </td>
                 </tr>
             `;
@@ -386,7 +375,8 @@ async function loadGeotiffFiles() {
                     <thead>
                         <tr>
                             <th>Filename</th>
-                            <th>Path</th>
+                            <th>Updated</th>
+                            <th>Size</th>
                             <th>Action</th>
                         </tr>
                     </thead>
@@ -404,3 +394,28 @@ async function loadGeotiffFiles() {
         );
     }
 }
+
+function formatFileSize(bytes) {
+    const value = Number(bytes || 0);
+    if (value < 1024) return `${value} B`;
+    if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+    return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatModifiedTime(timestamp) {
+    const date = new Date(Number(timestamp || 0) * 1000);
+    if (Number.isNaN(date.getTime())) return "Unknown";
+    const datePart = date.toLocaleDateString([], {
+        year: "2-digit",
+        month: "numeric",
+        day: "numeric",
+    });
+    const timePart = date.toLocaleTimeString([], {
+        hour: "numeric",
+        minute: "2-digit",
+    });
+    return `<span class="geotiff-date">${datePart}</span>`
+        + `<span class="geotiff-time">${timePart}</span>`;
+}
+
+loadGeotiffFiles();

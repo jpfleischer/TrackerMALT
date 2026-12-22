@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Manage Intersections - TrackerMALT</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <style>
+        .management-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(280px, 2fr); gap: 20px; align-items: start; }
+        .management-grid .card { margin: 0; }
+        .page-intro p { margin: 0; }
+        .rename-form .form-group { margin-bottom: 16px; }
+        @media (max-width: 760px) { .management-grid { grid-template-columns: 1fr; } }
+    </style>
+</head>
+<body>
+<div class="app-shell">
+    <div id="nav-container"></div>
+    <main>
+        <h1 class="page-title">Manage Intersections</h1>
+        <div class="management-grid">
+            <form id="createApproachForm" class="card">
+                <h2>Create Intersection or Approach</h2>
+                <p class="muted">Use a new intersection number to create one, or an existing number to add another approach. Registering the GeoTIFF makes the approach available throughout the website.</p>
+                <div class="form-grid">
+                    <div class="form-group"><label for="newIntersectionId">Intersection number</label><input id="newIntersectionId" required placeholder="Example: 2"></div>
+                    <div class="form-group"><label for="newIntersectionName">Intersection name</label><input id="newIntersectionName" required placeholder="Example: Main and First"></div>
+                    <div class="form-group"><label for="newApproachId">Approach ID</label><input id="newApproachId" required placeholder="Example: toward_cam_main"></div>
+                    <div class="form-group"><label for="newOrthoFile">GeoTIFF</label><input id="newOrthoFile" type="file" accept=".tif,.tiff" required></div>
+                </div>
+                <div class="button-row"><button type="submit">Register intersection / approach</button></div>
+                <div id="createApproachMessage" class="message"></div>
+            </form>
+            <form id="renameIntersectionForm" class="card rename-form">
+                <h2>Rename Intersection</h2>
+                <p class="muted">The new display name applies to every approach belonging to the selected intersection.</p>
+                <div class="form-group"><label for="renameIntersectionId">Intersection</label><select id="renameIntersectionId" required><option value="">Select an intersection</option></select></div>
+                <div class="form-group"><label for="renameIntersectionName">New name</label><input id="renameIntersectionName" required placeholder="Enter a descriptive name"></div>
+                <div class="button-row"><button type="submit">Save new name</button></div>
+                <div id="renameIntersectionMessage" class="message"></div>
+            </form>
+        </div>
+    </main>
+    <footer>TrackerMALT collaborative research platform</footer>
+</div>
+<script src="/static/js/common.js"></script>
+<script src="/static/js/intersection-management.js?v=20260921-1"></script>
+</body>
+</html>

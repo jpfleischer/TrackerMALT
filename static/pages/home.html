@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Home - TrackerMALT</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <style>
+        .home-intro { max-width: 720px; margin: -4px 0 20px; color: var(--muted); line-height: 1.55; }
+        .workflow-steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+        .workflow-step { min-width: 0; padding: 12px; border-left: 3px solid var(--navy); background: #f8fafc; }
+        .workflow-step-label { display: block; margin-bottom: 5px; color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+        .workflow-step > a { display: block; margin-bottom: 5px; color: var(--navy); font-size: 14px; font-weight: 600; text-decoration: none; }
+        .workflow-step a:hover { text-decoration: underline; }
+        .workflow-step p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.4; }
+        .workflow-step p a { color: var(--navy); }
+        .home-shortcuts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+        .home-shortcuts a { display: inline-block; padding: 9px 17px; border: 1px solid var(--navy); border-radius: 3px; background: var(--navy); color: white; text-decoration: none; }
+        .home-shortcuts a.secondary { background: white; color: var(--navy); }
+        @media (max-width: 850px) { .workflow-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+        @media (max-width: 520px) { .workflow-steps { grid-template-columns: 1fr; } }
+    </style>
+</head>
+<body>
+    <div class="app-shell">
+        <div id="nav-container"></div>
+
+        <main>
+            <h1 class="page-title">TrackerMALT Workflow</h1>
+            <div class="card">
+                <p class="home-intro">
+                    Prepare an intersection once, then submit traffic videos for processing and review the completed tracks.
+                </p>
+
+                <div class="workflow-steps" aria-label="TrackerMALT workflow">
+                    <div class="workflow-step">
+                        <span class="workflow-step-label">1 · Required once</span>
+                        <a href="/geotiff-page">Prepare orthophoto</a>
+                        <p>Get the GeoTIFF. <a href="/crop-page">Crop it if needed.</a></p>
+                    </div>
+                    <div class="workflow-step">
+                        <span class="workflow-step-label">2 · Required once</span>
+                        <a href="/calibration-page">Calibrate camera</a>
+                        <p>Match camera points to the registered orthophoto.</p>
+                    </div>
+                    <div class="workflow-step">
+                        <span class="workflow-step-label">3 · Optional</span>
+                        <a href="/geometry-page">Define geometry</a>
+                        <p>Add roadway geometry when the analysis requires it.</p>
+                    </div>
+                    <div class="workflow-step">
+                        <span class="workflow-step-label">4 · Each video</span>
+                        <a href="/analysis?v=20260908-3">Upload video</a>
+                        <p>Select the intersection, upload a recording, and monitor its processing job.</p>
+                    </div>
+                    <div class="workflow-step">
+                        <span class="workflow-step-label">5 · Review results</span>
+                        <a href="/tracksviewer-page">Open Tracks Viewer</a>
+                        <p>Inspect, filter, and export completed tracks.</p>
+                    </div>
+                </div>
+
+                <div class="home-shortcuts">
+                    <a href="/geotiff-page">Set up a new intersection</a>
+                    <a href="/analysis?v=20260908-3" class="secondary">Upload for a configured intersection</a>
+                </div>
+            </div>
+        </main>
+
+        <footer>TrackerMALT collaborative research platform</footer>
+    </div>
+
+    <script src="/static/js/common.js"></script>
+</body>
+</html>

@@ -10,9 +10,14 @@ import cv2
 import numpy as np
 import rasterio
 import requests
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
+from services.geometry_validation import divider_side_sign
+from services.calibration_grid import ortho_grid, matching_grid
+from services.desktop_compat import sync_desktop_geometry
+from routers.intersections import get_intersection
 
 from services.clickhouse import (
     CH_DB,
@@ -20,6 +25,7 @@ from services.clickhouse import (
     CH_PASSWORD,
     CH_PORT,
     CH_USER,
+    sql_escape,
 )
 
 router = APIRouter(
@@ -35,9 +41,6 @@ GEOMETRY_DIR.mkdir(
     parents=True,
     exist_ok=True,
 )
-
-US_SURVEY_FOOT_TO_METER = 0.3048006096012192
-
 
 class GeometrySaveRequest(BaseModel):
     source_id: str
@@ -144,6 +147,24 @@ def get_source_path(source_id: str) -> Path:
     return matches[0]
 
 
+async def registered_map_path(intersection_id: str, approach_id: str) -> Path:
+    record = await get_intersection(intersection_id, approach_id)
+    path = Path(record["ortho_path"])
+    if not path.is_file():
+        raise HTTPException(409, "The registered map is unavailable; restore it before editing geometry")
+    return path
+
+
+def require_registered_grid(dataset, registered_path: Path) -> None:
+    try:
+        with rasterio.open(registered_path) as registered:
+            matches = matching_grid(ortho_grid(dataset), ortho_grid(registered))
+    except (ValueError, rasterio.errors.RasterioError) as exc:
+        raise HTTPException(409, "Geometry requires an available projected map with linear units") from exc
+    if not matches:
+        raise HTTPException(409, "The geometry preview and registered map differ. Reload the registered map before editing geometry.")
+
+
 async def save_uploaded_file(
     upload: UploadFile,
     path: Path,
@@ -162,42 +183,16 @@ def pixel_to_map_coordinates(
     dataset,
     points_px: list[list[float]],
 ) -> list[list[float]]:
+    if dataset.crs is None or not dataset.crs.is_projected:
+        raise HTTPException(status_code=400, detail="Geometry requires an orthophoto with a projected CRS and linear units")
+    unit_scale = float(dataset.crs.linear_units_factor[1])
     points_map = []
 
     for x, y in points_px:
-        map_x, map_y = rasterio.transform.xy(
-            dataset.transform,
-            y,
-            x,
-            offset="center",
-        )
-
-        map_x = float(map_x)
-        map_y = float(map_y)
-
-        linear_units = ""
-
-        try:
-            linear_units = (
-                dataset.crs.linear_units
-                if dataset.crs
-                else ""
-            )
-        except Exception:
-            linear_units = ""
-
-        if linear_units:
-            units_lower = linear_units.lower()
-
-            if (
-                "foot" in units_lower
-                or "feet" in units_lower
-                or "ft" == units_lower
-            ):
-                map_x *= US_SURVEY_FOOT_TO_METER
-                map_y *= US_SURVEY_FOOT_TO_METER
-
-        points_map.append([map_x, map_y])
+        # Clicks and homography output are continuous image coordinates, as in
+        # the tracker and desktop pairer; do not add a half-pixel cell offset.
+        map_x, map_y = dataset.transform * (x, y)
+        points_map.append([float(map_x) * unit_scale, float(map_y) * unit_scale])
 
     return points_map
 
@@ -296,6 +291,7 @@ async def preview_geometry_orthophoto(
             full_width = int(dataset.width)
             full_height = int(dataset.height)
             crs = str(dataset.crs or "")
+            grid = ortho_grid(dataset) if dataset.crs and dataset.crs.is_projected else {}
 
             max_width = 1400
             max_height = 800
@@ -419,6 +415,7 @@ async def preview_geometry_orthophoto(
                     display_height / full_height
                 ),
                 "X-CRS": crs,
+                "X-Ortho-Grid": json.dumps(grid),
                 "Cache-Control": "no-store",
                 "Access-Control-Expose-Headers": (
                     "X-Source-ID,"
@@ -428,7 +425,7 @@ async def preview_geometry_orthophoto(
                     "X-Display-Height,"
                     "X-Scale-X,"
                     "X-Scale-Y,"
-                    "X-CRS"
+                    "X-CRS,X-Ortho-Grid"
                 ),
             },
         )
@@ -495,6 +492,7 @@ async def save_geometry(
                         ),
                     )
 
+            ortho_grid_for_sync = ortho_grid(dataset)
             stopbar_points_m = pixel_to_map_coordinates(
                 dataset,
                 stopbar_points_px,
@@ -504,6 +502,16 @@ async def save_geometry(
                 dataset,
                 divider_points_px,
             )
+
+            if np.linalg.norm(np.subtract(stopbar_points_m[0], stopbar_points_m[1])) < 0.5:
+                raise HTTPException(status_code=400, detail="Stop-bar points must be at least 0.5 metres apart")
+            try:
+                divider_side_sign(
+                    tuple(np.mean(stopbar_points_m, axis=0)),
+                    tuple(divider_points_m[0]), tuple(divider_points_m[1]),
+                )
+            except RuntimeError as exc:
+                raise HTTPException(status_code=400, detail=str(exc))
 
             crs = str(dataset.crs or "")
 
@@ -515,6 +523,10 @@ async def save_geometry(
             status_code=400,
             detail=f"Could not transform geometry: {exc}",
         )
+
+    registered_path = await registered_map_path(intersection_id, approach_id)
+    with rasterio.open(source_path) as dataset:
+        require_registered_grid(dataset, registered_path)
 
     record = {
         "intersection_id": intersection_id,
@@ -544,7 +556,7 @@ async def save_geometry(
     }
 
     try:
-        response = insert_geometry(record)
+        response = await run_in_threadpool(insert_geometry, record)
     except requests.RequestException as exc:
         raise HTTPException(
             status_code=503,
@@ -557,8 +569,13 @@ async def save_geometry(
             detail=f"ClickHouse error: {response.text}",
         )
 
+    try:
+        desktop_sync = await run_in_threadpool(sync_desktop_geometry, record, ortho_grid_for_sync)
+    except (requests.RequestException, ValueError, RuntimeError) as exc:
+        raise HTTPException(502, "Website geometry was saved, but desktop-format publication failed; retry using Sync saved geometry. " + str(exc)) from exc
     return {
         "status": "success",
+        "desktop_sync": desktop_sync["status"],
         "message": "Intersection geometry saved to ClickHouse",
         "intersection_id": intersection_id,
         "approach_id": approach_id,
@@ -574,6 +591,7 @@ async def save_geometry(
 async def load_geometry(
     intersection_id: str,
     approach_id: str,
+    source_id: str | None = Query(None),
 ):
     intersection_id = validate_identifier(
         intersection_id,
@@ -615,7 +633,7 @@ async def load_geometry(
     """
 
     try:
-        response = requests.post(
+        response = await run_in_threadpool(requests.post,
             f"http://{CH_HOST}:{CH_PORT}/",
             params={"database": CH_DB},
             data=sql.encode("utf-8"),
@@ -644,6 +662,26 @@ async def load_geometry(
         response.text.splitlines()[0]
     )
 
+    registered_path = await registered_map_path(intersection_id, approach_id)
+    # Ground coordinates survive cropping and resampling; old pixel coordinates do not.
+    # Check the actual preview too, so a stale tab cannot overlay or save another grid.
+    source_path = get_source_path(source_id) if isinstance(source_id, str) else registered_path
+    with rasterio.open(source_path) as dataset:
+        require_registered_grid(dataset, registered_path)
+        if rasterio.crs.CRS.from_user_input(row["crs"]) != dataset.crs:
+            raise HTTPException(409, "Saved geometry and the registered map use different coordinate systems; redraw Geometry.")
+        unit_scale = float(dataset.crs.linear_units_factor[1])
+        inverse = ~dataset.transform
+        for kind in ("stopbar", "divider"):
+            metres = row[f"{kind}_points_m"]
+            if len(metres) != 4 or not np.isfinite(metres).all():
+                raise HTTPException(409, "Saved geometry has invalid ground coordinates; redraw Geometry.")
+            pixels = [inverse * (metres[i] / unit_scale, metres[i + 1] / unit_scale)
+                      for i in (0, 2)]
+            if any(not (0 <= x < dataset.width and 0 <= y < dataset.height) for x, y in pixels):
+                raise HTTPException(409, "Saved geometry lies outside the registered map; restore its map extent or redraw Geometry.")
+            row[f"{kind}_points_px"] = [float(value) for point in pixels for value in point]
+
     def pair_points(values):
         return [
             values[index:index + 2]
@@ -667,3 +705,24 @@ async def load_geometry(
     )
 
     return row
+
+
+@router.post("/sync-desktop")
+async def publish_desktop_geometry(intersection_id: str = Query(...), approach_id: str = Query(...)):
+    intersection_id = validate_identifier(intersection_id, 'intersection ID')
+    approach_id = validate_identifier(approach_id, 'approach ID')
+    path = await registered_map_path(intersection_id, approach_id)
+    from services.clickhouse import clickhouse_query
+    response = await run_in_threadpool(clickhouse_query, f"""SELECT * FROM {CH_DB}.geometry_metadata
+        WHERE intersection_id='{sql_escape(intersection_id)}' AND approach_id='{sql_escape(approach_id)}'
+        ORDER BY created_at DESC LIMIT 1 FORMAT JSON""")
+    if not response.ok:
+        raise HTTPException(502, 'Could not read saved geometry')
+    rows = response.json().get('data',[])
+    if not rows:
+        raise HTTPException(404, 'Save website geometry before publishing it')
+    try:
+        with rasterio.open(path) as dataset:
+            return await run_in_threadpool(sync_desktop_geometry, rows[0], ortho_grid(dataset))
+    except (requests.RequestException, ValueError, RuntimeError, rasterio.errors.RasterioError) as exc:
+        raise HTTPException(409, str(exc)) from exc

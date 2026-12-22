@@ -5,8 +5,10 @@ import threading
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from services.trajectory_compression import TrajectoryGZipMiddleware
+
 
 from routers import (
     calibration,
@@ -14,8 +16,10 @@ from routers import (
     geotiff,
     intersections,
     jobs,
-    results,
+    overview,
     system,
+    tracksviewer,
+    desktop
 )
 from routers.jobs import JOBS, JOBS_LOCK, log_queue_listener
 
@@ -35,6 +39,9 @@ app = FastAPI(
 )
 
 
+app.add_middleware(TrajectoryGZipMiddleware, minimum_size=1000, compresslevel=1)
+
+
 if STATIC_DIR.is_dir():
     app.mount(
         "/static",
@@ -45,11 +52,13 @@ if STATIC_DIR.is_dir():
 
 app.include_router(system.router)
 app.include_router(jobs.router)
-app.include_router(results.router)
 app.include_router(geotiff.router)
 app.include_router(intersections.router)
+app.include_router(overview.router)
 app.include_router(geometry.router)
 app.include_router(calibration.router)
+app.include_router(tracksviewer.router)
+app.include_router(desktop.router)
 
 
 def serve_page(filename: str) -> FileResponse:
@@ -61,11 +70,20 @@ def serve_page(filename: str) -> FileResponse:
             detail=f"Page not found: {filename}",
         )
 
-    return FileResponse(path)
+    return FileResponse(
+        path,
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+            "Expires": "0",
+        },
+    )
 
 
 @app.on_event("startup")
 async def startup_event():
+    from services.video_approaches import initialize as initialize_video_approaches
+    initialize_video_approaches()
     LOG.info("Starting TrackerMALT API")
 
     listener = threading.Thread(
@@ -82,7 +100,7 @@ async def startup_event():
 
 @app.get("/")
 async def root():
-    return serve_page("analysis.html")
+    return serve_page("home.html")
 
 
 @app.get("/analysis")
@@ -115,19 +133,24 @@ async def intersections_page():
     return serve_page("intersections.html")
 
 
-@app.get("/jobs-page")
-async def jobs_page():
-    return serve_page("jobs.html")
+@app.get("/intersection-management")
+async def intersection_management_page():
+    return serve_page("intersection-management.html")
 
 
-@app.get("/results-page")
-async def results_page():
-    return serve_page("results.html")
+@app.get("/jobs-results-page")
+async def jobs_results_page():
+    return RedirectResponse(url="/analysis#jobs", status_code=307)
 
 
 @app.get("/system-page")
 async def system_page():
     return serve_page("system.html")
+
+
+@app.get("/tracksviewer-page")
+async def tracksviewer_page():
+    return serve_page("tracksviewer.html")
 
 
 if __name__ == "__main__":
