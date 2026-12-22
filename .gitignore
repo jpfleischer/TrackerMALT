@@ -1,2 +1,26 @@
 .env
-venv
+venv/
+__pycache__/
+*.py[cod]
+*.tif
+*.tiff
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local credentials and agent configuration
+.env.*
+!.env.example
+.aws/
+.codex/
+.agents/
+/AGENTS.md
+
+# Private operational notes, supplied data and validation evidence
+/logs/
+/validation/
+/tests/data/
+/tests/test_braking_pipeline.py
+/tests/test_braking_validation.py
+/tests/test_geometry_camera.js
