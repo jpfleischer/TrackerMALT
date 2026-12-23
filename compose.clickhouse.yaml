@@ -1,0 +1,24 @@
+name: trackermalt-database
+
+services:
+  clickhouse:
+    image: ${TRACKERMALT_CLICKHOUSE_IMAGE:-clickhouse/clickhouse-server:25.10.1.3832}
+    container_name: clickhouse_server_auto
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_DB: ${CH_DB:-trajectories}
+      CLICKHOUSE_USER: ${CH_USER:-default}
+      CLICKHOUSE_PASSWORD: ${CH_PASSWORD:?Set CH_PASSWORD in .env}
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+      - ./config/clickhouse/diagnostic-retention.xml:/etc/clickhouse-server/config.d/diagnostic-retention.xml:ro
+    networks:
+      - clickhouse
+
+volumes:
+  clickhouse_data:
+
+networks:
+  clickhouse:
+    external: true
+    name: clickhouse
