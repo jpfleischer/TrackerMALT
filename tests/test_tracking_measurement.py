@@ -28,6 +28,29 @@ class TrackingMeasurementTests(unittest.TestCase):
         np.testing.assert_allclose(measured[1],[[14.5,14.5,26.5,26.5]])
         np.testing.assert_allclose(measured[2],[[0.,33.7,11.3,39.]],atol=1e-5)
 
+    def test_feature_recovery_receives_unmodified_detector_result(self):
+        frame = np.zeros((40,40,3), np.uint8)
+        raw = Mock(orig_img=frame)
+        boxes = Mock()
+        for name, values in [('id',[1]), ('cls',[2]), ('conf',[.9]), ('xyxy',[[1.,2.,11.,12.]])]:
+            getattr(boxes,name).cpu.return_value.numpy.return_value=np.asarray(values)
+        boxes.__len__=Mock(return_value=1)
+        model=Mock(task='segment', callbacks={'on_predict_postprocess_end': []})
+        def track(**kwargs):
+            for callback in model.callbacks['on_predict_postprocess_end']:
+                callback(Mock(results=[raw]))
+            yield Mock(orig_img=frame, boxes=boxes)
+        model.track.side_effect=track
+        capture=Mock();capture.get.side_effect=lambda prop:15. if prop==cv2.CAP_PROP_FPS else 40.
+        writer=Mock();writer.isOpened.return_value=True;recovery=Mock()
+        with tempfile.TemporaryDirectory() as folder, patch('app.cv2.VideoCapture',return_value=capture), \
+                patch('app.cv2.VideoWriter',return_value=writer), patch('app.ffmpeg_compress'):
+            video=Path(folder)/'source.mp4';video.touch()
+            process_video_smoothed(model,video,Path(folder),'tracker',960,.1,.5,[2],'cpu',.2,2.,.02,.4,1,1,
+                                   feature_recovery=recovery)
+        self.assertIs(recovery.observe.call_args.kwargs['prediction'],raw)
+        self.assertEqual(model.callbacks['on_predict_postprocess_end'],[])
+
     def test_invalid_or_fully_clipped_boxes_are_not_measured_or_drawn(self):
         boxes=Mock()
         raw=[[1.,2.,11.,12.], [float('nan'),1.,10.,10.],

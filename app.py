@@ -384,6 +384,7 @@ def process_video_smoothed(
     should_cancel=None,
     motion_quality_path=None,
     motion_quality_video=None,
+    feature_recovery=None,
 ) -> Path:
 
     """
@@ -407,8 +408,12 @@ def process_video_smoothed(
     quality_monitor = None
     quality_output = None
     quality_complete = False
+    raw_predictions = []
+    capture_callbacks = None
     remove_reid_guard = None
 
+    def capture_raw_detections(predictor):
+        raw_predictions[:] = predictor.results
 
     try:
         if not writer.isOpened():
@@ -435,6 +440,11 @@ def process_video_smoothed(
             max_size_change_stationary=smooth_max_size_change_stationary,
         )
 
+        # Capture the segmentation result before BoT-SORT selects/reorders
+        # boxes. The verified raw masks are identical to an independent prediction.
+        if feature_recovery is not None and getattr(model, "task", None) == "segment":
+            capture_callbacks = model.callbacks["on_predict_postprocess_end"]
+            capture_callbacks.insert(0, capture_raw_detections)
         # Stream inference frame-by-frame
         results = model.track(
             source=str(video_path),
@@ -448,6 +458,7 @@ def process_video_smoothed(
             stream=True,
             verbose=False,
             save=False,      # we write ourselves
+            **({"retina_masks": True} if feature_recovery is not None else {}),
         )
         from trackers.reid_guard import install_reid_feature_guard
         remove_reid_guard = install_reid_feature_guard(model, LOG)
@@ -484,6 +495,7 @@ def process_video_smoothed(
                 valid_boxes &= (xyxy_s[:, 2] > xyxy_s[:, 0]) & (xyxy_s[:, 3] > xyxy_s[:, 1])
                 ids = ids[valid_boxes]
                 xyxy_s = xyxy_s[valid_boxes]
+                raw_boxes = xyxy[valid_boxes]
                 if confs is not None:
                     confs = confs[valid_boxes]
                 if clss is not None:
@@ -505,6 +517,17 @@ def process_video_smoothed(
                     except Exception:
                         LOG.exception("Trajectory storage failed")
                         raise
+
+                if feature_recovery is not None:
+                    tracked = [dict(id=int(tid), raw_box=raw_boxes[j].tolist(),
+                                    footpoint=[float((box[0]+box[2])/2), float(box[3])],
+                                    confidence=float(confs[j]) if confs is not None else 0.)
+                               for j, (tid, box) in enumerate(zip(ids, xyxy_s))
+                               if np.isfinite(raw_boxes[j]).all() and
+                               np.all(raw_boxes[j, 2:] > raw_boxes[j, :2])]
+                    raw = raw_predictions[0] if len(raw_predictions) == 1 else None
+                    prediction = raw if raw is not None and raw.orig_img is frame else None
+                    feature_recovery.observe(frame_idx, frame, tracked, prediction=prediction)
 
                 # Run before drawing labels/boxes: annotations are not image evidence.
                 if quality_monitor is not None:
@@ -538,10 +561,12 @@ def process_video_smoothed(
                     label = " ".join(parts)
                     draw_label(frame, label, x1i, y1i - 5, font_scale, text_thickness)
 
-            elif quality_monitor is not None:
-                # Preserve the source clock through missing detections. A
-                # reappearance needs image evidence before rejecting a brake.
-                quality_monitor.update(frame_idx, frame, [], [])
+            else:
+                if feature_recovery is not None:
+                    feature_recovery.observe(frame_idx, frame, [])
+                if quality_monitor is not None:
+                    # Preserve the source clock through missing detections.
+                    quality_monitor.update(frame_idx, frame, [], [])
 
             writer.write(frame)
             frame_idx += 1
@@ -551,6 +576,9 @@ def process_video_smoothed(
     finally:
         if remove_reid_guard is not None:
             remove_reid_guard()
+        if capture_callbacks is not None:
+            capture_callbacks.remove(capture_raw_detections)
+        raw_predictions.clear()
         writer.release()
         if quality_output is not None:
             try:
@@ -622,13 +650,45 @@ def main() -> None:
     log_queue = env_str("LOG_QUEUE", "logs")
 
     # Ultralytics params
+    feature_enabled = env_int("TRACK_FEATURE_RECOVERY_ENABLED", 0) == 1
+    feature_checkpoint = None
     model_path = env_str("MODEL", "yolo11s.pt")
+    if feature_enabled:
+        import torch
+        threads = max(1, env_int("TRACK_FEATURE_CPU_THREADS", 8))
+        torch.set_num_threads(threads)
+        cv2.setNumThreads(threads)
+        from feature_tracking.models import checkpoints
+        model_path, feature_checkpoint = checkpoints(env_str("TRACK_FEATURE_MODEL_DIR", "/mnt/video_pipeline/models"))
     tracker_yaml = env_str("TRACKER", "/usr/src/app/trackers/botsort_traffic.yaml")
     imgsz = env_int("IMGSZ", 960)
     conf = env_float("CONF", 0.35)
     iou = env_float("IOU", 0.50)
     classes = parse_classes(env_str("CLASSES", "2,3,5,7"))
     device = env_str("DEVICE", "0")  # "0" for GPU:0, or "cpu"
+
+    feature_device = None
+    detector_inference_device = device
+    background_features = False
+    if feature_enabled:
+        def configured_device(value):
+            value = value.split(",")[0].strip()
+            selected = torch.device(f"cuda:{value}" if value.isdigit() else value)
+            if selected.type == "cuda" and selected.index is None:
+                selected = torch.device("cuda:0")
+            return selected
+
+        detection_device = configured_device(device)
+        feature_device = configured_device(env_str("TRACK_FEATURE_DEVICE", "") or device)
+        for selected in (detection_device, feature_device):
+            if selected.type == "cuda" and selected.index >= torch.cuda.device_count():
+                raise RuntimeError(f"Configured tracking device {selected} is unavailable")
+        background_features = feature_device != detection_device
+        if background_features:
+            # An explicit torch.device avoids Ultralytics narrowing CUDA_VISIBLE_DEVICES.
+            detector_inference_device = detection_device
+        LOG.info("Detection device=%s feature device=%s background recovery=%s",
+                 detection_device, feature_device, background_features)
 
     out_root = Path(env_str("OUT_DIR", "/mnt/video_pipeline/tracking_ultra"))
 
@@ -787,6 +847,7 @@ def main() -> None:
         video_path: Optional[Path] = None
         recycle_worker = True
         job_attempt = None
+        feature_recovery = None
 
         def report_status(status, message, **values):
             publish_job_status(ch, log_queue, job_id, status, message,
@@ -970,6 +1031,14 @@ def main() -> None:
             # Check before recalibration, mapped-row recovery or full replacement.
             source_metadata = source_video_metadata(video_path)
 
+            current_version = mapping_version(
+                H=H, tag=tag, approach_id=approach_id,
+                frame_width=source_metadata[1], frame_height=source_metadata[2],
+                ortho_width=ortho_w, ortho_height=ortho_h,
+                transform=ortho_transform, unit_scale=ortho_unit_scale,
+                crs=str(ortho_info["ds"].crs),
+            )
+
             def run_braking_stage(*, trajectories_fresh=False) -> int:
                 def check_braking_cancel():
                     if cancellation_requested():
@@ -986,13 +1055,16 @@ def main() -> None:
                     motion_quality = load_quality(quality["path"], video=video_key,
                         source=video_path, fps=braking_fps,
                         frame_width=braking_width, frame_height=braking_height)
-                version = mapping_version(
-                    H=H, tag=tag, approach_id=approach_id,
-                    frame_width=braking_width, frame_height=braking_height,
-                    ortho_width=ortho_w, ortho_height=ortho_h,
-                    transform=ortho_transform, unit_scale=ortho_unit_scale,
-                    crs=str(ortho_info["ds"].crs),
-                )
+                version = current_version
+                feature_measurements = None
+                reference = processing_details.get("feature_recovery")
+                if reference:
+                    from feature_tracking.evidence import load_evidence
+                    feature_measurements = load_evidence(
+                        reference, video=video_key, intersection_id=isect_id,
+                        fps=braking_fps, calibration=version)
+                    if feature_measurements is None:
+                        publish_log(ch, log_queue, f"[ULTRA] Calibration changed; using original box positions for {video_key}. Full tracking can regenerate feature measurements.")
                 check_braking_cancel()
                 if not trajectories_fresh and synchronize_trajectories(
                         ch_client, previous_version=previous_calibration, version=version,
@@ -1000,6 +1072,9 @@ def main() -> None:
                     publish_log(ch, log_queue, f"[ULTRA] Synchronized ground coordinates with calibration for {video_key}")
                 braking_details = braking_provenance(
                     job_message.get("braking_settings") if isinstance(job_message, dict) else None)
+                if reference:
+                    braking_details["feature_measurement"] = (
+                        reference["algorithm"] if feature_measurements is not None else "raw_calibration_changed")
                 def publish_braking_inputs(geom=None):
                     if geom is not None:
                         braking_details["geometry"] = geometry_snapshot(geom)
@@ -1024,6 +1099,7 @@ def main() -> None:
                     should_cancel=check_braking_cancel,
                     on_geometry=publish_braking_inputs,
                     motion_quality=motion_quality,
+                    feature_measurements=feature_measurements,
                 )
                 publish_log(ch, log_queue, f"[ULTRA] Stored {count} braking events for {video_key}")
                 return count
@@ -1237,6 +1313,31 @@ def main() -> None:
 
 
             processing_details["tracking"] = tracker_processing_details
+            processing_details.pop("feature_recovery", None)
+            feature_recovery = None
+            if feature_enabled:
+                import torch
+                from cotracker.predictor import CoTrackerPredictor
+                from feature_tracking.pipeline import FeatureRecovery
+                from feature_tracking.models import COTRACKER_SHA256
+                from feature_tracking.evidence import ALGORITHM
+
+                def check_feature_cancel():
+                    if cancellation_requested():
+                        raise JobCancelled("Feature measurement cancelled")
+
+                segmenter = YOLO(model_path)
+                point_model = CoTrackerPredictor(checkpoint=feature_checkpoint, offline=True).to(feature_device).eval()
+                precision = "fp16" if feature_device.type == "cuda" else "fp32"
+                feature_recovery = FeatureRecovery(
+                    segmenter, point_model, current_version, source_metadata[0],
+                    dict(imgsz=imgsz, conf=conf, iou=iou, classes=classes, device=detector_inference_device),
+                    feature_device, check_feature_cancel, precision=precision, background=background_features)
+                processing_details["tracking"] = {**tracker_processing_details,
+                    "feature_measurement": ALGORITHM, "cotracker_sha256": COTRACKER_SHA256,
+                    "feature_precision": precision, "joint_feature_tracking": True,
+                    "feature_device": str(feature_device), "detection_device": str(detection_device),
+                    "parallel_feature_recovery": background_features}
             quality_path = None
             if jump_protection_enabled():
                 quality_path = (out_root / job_id if job_id else out_root) / video_path.stem / f"{video_path.stem}_motion_quality_{uuid.uuid4().hex}.jsonl"
@@ -1255,7 +1356,7 @@ def main() -> None:
                 conf=conf,
                 iou=iou,
                 classes=classes,
-                device=device,
+                device=detector_inference_device,
                 smooth_alpha=smooth_alpha,
                 smooth_stationary_px=smooth_stationary_px,
                 smooth_max_size_change_stationary=smooth_max_size_change_stationary,
@@ -1269,6 +1370,7 @@ def main() -> None:
                 should_cancel=cancellation_requested,
                 motion_quality_path=quality_path,
                 motion_quality_video=video_key,
+                feature_recovery=feature_recovery,
             )
 
             # final ClickHouse flush
@@ -1279,6 +1381,26 @@ def main() -> None:
                 except Exception as e:
                     publish_log(ch, log_queue, f"[ULTRA][ERROR] Final ClickHouse flush failed: {e}")
                     raise
+
+            if feature_recovery is not None:
+                from feature_tracking.evidence import write_evidence
+                report_status("processing", "Completing feature-based road measurements", processing=processing_details)
+                spans = feature_recovery.finish()
+                evidence_path = out_video.parent / f"{video_path.stem}_feature_measurements_{uuid.uuid4().hex}.json"
+                processing_details["feature_recovery"] = write_evidence(
+                    evidence_path, spans, video=video_key, intersection_id=isect_id,
+                    fps=source_metadata[0], calibration=current_version)
+                processing_details["feature_recovery"].update(
+                    joint_windows=feature_recovery.joint_windows, joint_pairs=feature_recovery.joint_pairs,
+                    reused_detections=feature_recovery.reused_detections,
+                    independent_detections=feature_recovery.independent_detections,
+                    parallel_feature_recovery=feature_recovery.background,
+                    max_in_flight=feature_recovery.max_in_flight,
+                    queue_wait_seconds=feature_recovery.queue_wait_seconds)
+                LOG.info("Feature measurement completed windows=%d eligible=%d joint=%d reused_detections=%d independent_detections=%d",
+                         feature_recovery.processed, feature_recovery.eligible,
+                         feature_recovery.joint_windows, feature_recovery.reused_detections,
+                         feature_recovery.independent_detections)
 
             braking_event_count = run_braking_stage(trajectories_fresh=True)
 
@@ -1311,6 +1433,8 @@ def main() -> None:
             # Don't poison-loop forever
             ch.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
         finally:
+            if feature_recovery is not None:
+                feature_recovery.close()
             # Full tracking and failed jobs recycle the process to release CUDA
             # and model/cache state. Successful CPU-only jobs can consume the
             # next message without Docker's escalating restart delay.

@@ -21,13 +21,15 @@ def file_hash(path):
 
 
 def tracking_provenance(model_path, tracker_path, settings):
+    code_paths = [ROOT / name for name in ('app.py', 'box_smoothing.py', 'tracking_motion.py')]
+    code_paths.extend(sorted((ROOT / 'feature_tracking').glob('*.py')))
     return {
         **settings,
         'model_file': Path(model_path).name,
         'model_sha256': file_hash(model_path),
         'tracker_sha256': file_hash(tracker_path),
         'measurement': 'smoothed_float_bottom_center',
-        'code': {name: file_hash(ROOT / name) for name in ('app.py', 'box_smoothing.py', 'tracking_motion.py')},
+        'code': {str(path.relative_to(ROOT)): file_hash(path) for path in code_paths},
         'software': {name: version(name) for name in ('ultralytics', 'torch', 'numpy', 'opencv-python')},
         'python': sys.version.split()[0],
     }

@@ -54,6 +54,7 @@ def detect_and_store(
     should_cancel=None,
     on_geometry=None,
     motion_quality=None,
+    feature_measurements=None,
 ) -> int:
     """Detect and idempotently store events for one completed video."""
     started = time.perf_counter()
@@ -69,6 +70,7 @@ def detect_and_store(
         should_cancel=should_cancel,
         on_geometry=on_geometry,
         motion_quality=motion_quality,
+        feature_measurements=feature_measurements,
     )
     detected = time.perf_counter()
     ensure_braking_events_schema(ch)
@@ -92,6 +94,7 @@ def detect(
     should_cancel=None,
     on_geometry=None,
     motion_quality=None,
+    feature_measurements=None,
 ):
     """Run the established detector without modifying ClickHouse."""
     # Validate before calculation/writeback, including legacy jobs and defaults.
@@ -182,23 +185,29 @@ def detect(
     for (track_video, track_id), samples in tracks.items():
         if should_cancel:
             should_cancel()
-        events.extend(compute_braking_for_track(
-            geom=geom,
-            video=track_video,
-            track_id=track_id,
-            samples=samples,
-            unreliable_intervals=(motion_quality or {}).get(track_id),
-            min_entry_speed=min_entry_speed,
-            min_delta_v=settings["speed_drop"],
-            accel_trigger=settings["accel_g"] * G_STD,
-            mild_thresh=mild_thresh,
-            moderate_thresh=moderate_thresh,
-            severe_thresh=severe_thresh,
-            side_sign=side_sign,
-            det_cfg=det_cfg,
-            seg_cfg=SegmentSplitterConfig(),
-            edge_cfg=edge_cfg,
-        ))
+        runs = [(samples, False)]
+        if feature_measurements and track_id in feature_measurements:
+            from feature_tracking.evidence import measurement_runs
+            runs = measurement_runs(samples, feature_measurements[track_id])
+        for run, corrected in runs:
+            run_events = compute_braking_for_track(
+                geom=geom,
+                video=track_video,
+                track_id=track_id,
+                samples=run,
+                unreliable_intervals=None if corrected else (motion_quality or {}).get(track_id),
+                min_entry_speed=min_entry_speed,
+                min_delta_v=settings["speed_drop"],
+                accel_trigger=settings["accel_g"] * G_STD,
+                mild_thresh=mild_thresh,
+                moderate_thresh=moderate_thresh,
+                severe_thresh=severe_thresh,
+                side_sign=side_sign,
+                det_cfg=det_cfg,
+                seg_cfg=SegmentSplitterConfig(),
+                edge_cfg=edge_cfg,
+            )
+            events.extend(run_events)
 
     LOG.info("Braking inputs video=%s geometry_seconds=%.3f fetch_parse_seconds=%.3f detector_seconds=%.3f tracks=%d observations=%d",
              video, tracks_started - geometry_started, detector_started - tracks_started,

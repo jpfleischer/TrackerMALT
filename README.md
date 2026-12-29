@@ -5,13 +5,19 @@ TrackerMALT analyzes traffic-camera recordings to track vehicles, estimate their
 ## Source layout
 
 - `api.py`, `routers/`, and `static/`: FastAPI website and browser interface.
-- `app.py`, `trackers/`, and `tracking_motion.py`: video tracking and motion-quality checks.
+- `app.py`, `trackers/`, `tracking_motion.py`, and `feature_tracking/`: vehicle tracking, motion-quality checks and calibrated feature recovery.
 - `braking/`: braking-event analysis based on mapped vehicle trajectories.
 - `services/`: calibration, persistent job state, publication, and database integrations.
 - `tests/`: regression checks for the application.
 - `requirements-api.txt`, `requirements-worker.txt`, and Dockerfiles: separate API and processing environments.
 
 The application uses ClickHouse for trajectory and event data and RabbitMQ to queue processing jobs. Runtime configuration is supplied through environment variables. Site-specific operational instructions and research evidence can be kept in ignored local files such as `README.local.md` and `logs/`.
+
+## Feature-based braking measurements
+
+Full tracking jobs can use YOLO11l segmentation and offline CoTracker3 to estimate road positions from visible vehicle features throughout partial occlusion. GPU recovery uses FP16 mixed-precision inference and jointly tracks compatible nearby vehicles at shared query frames; individual tracking is used whenever the shared measurements are incomplete. The tracker reuses the original segmentation results before BoT-SORT associates the detections. The worker preserves the original box observations and saves calibrated feature measurements with the completed job; braking recalculation reuses those measurements when the calibration matches. Unavailable feature positions break the feature trajectory, and windows without sufficient geometric evidence use the original observations. The trajectory viewer and raw export continue to expose the original observations for review.
+
+The worker uses the verified large segmentation and scaled offline point-tracking checkpoints, downloaded into `TRACK_FEATURE_MODEL_DIR` when unavailable. Docker Compose enables feature recovery by default (`TRACKERMALT_FEATURE_RECOVERY=0` selects the original tracking pipeline). Feature recovery adds GPU processing time and can require substantial GPU memory. Compose runs one worker on GPU 0 by default; start with `docker compose --profile multi-gpu up -d` on a two-GPU host to use a second worker on GPU 1. The host GPU IDs are configurable through `TRACKERMALT_GPU_ID` and `TRACKERMALT_SECOND_GPU_ID`. On a two-GPU host, `docker compose --profile dual-gpu up -d api rabbitmq worker-dual` instead gives both GPUs to one worker, with detection on GPU 0 and background feature recovery on GPU 1. When switching modes, stop the idle `worker` and `worker-secondary` services before starting `worker-dual`, or stop `worker-dual` before starting the separate workers. Full recordings run one at a time in dual-GPU mode. The CPU thread count for feature processing is configurable through `TRACKERMALT_FEATURE_CPU_THREADS` (default 8 per worker). In the Upload page, **Reprocess tracking** runs the current tracking pipeline for a completed recording; **Recalculate braking** reuses its saved measurements.
 
 ## Database setup
 
