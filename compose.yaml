@@ -63,23 +63,23 @@ services:
     networks:
       - clickhouse
 
-  worker:
+  worker: &tracking_worker
     build:
       context: .
       dockerfile: Dockerfile.tracker
     image: trackermalt-tracker:dev
     deploy:
-      replicas: 2
+      replicas: 1
       resources:
         reservations:
           devices:
             - driver: nvidia
-              count: 1
+              device_ids: ["${TRACKERMALT_GPU_ID:-0}"]
               capabilities: [gpu]
     restart: unless-stopped
     env_file:
       - .env
-    environment:
+    environment: &tracking_environment
       RBBT_IP: rabbitmq
       CH_HOST: clickhouse_server_auto
       USE_AI_TS: "1"
@@ -92,6 +92,10 @@ services:
       JOB_CONTROL_DIR: /mnt/video_pipeline/job_control
       BRAKING_REJECT_BOX_JUMPS: "true"
       TRACK_MOTION_QUALITY_ENABLED: "1"
+      TRACK_FEATURE_RECOVERY_ENABLED: ${TRACKERMALT_FEATURE_RECOVERY:-1}
+      TRACK_FEATURE_MODEL_DIR: /mnt/video_pipeline/models
+      TRACK_FEATURE_CPU_THREADS: ${TRACKERMALT_FEATURE_CPU_THREADS:-8}
+      OPENBLAS_NUM_THREADS: "2"
     volumes:
       - /data:/mnt
       - /data/video_pipeline:/mnt/video_pipeline
@@ -104,6 +108,34 @@ services:
         condition: service_healthy
     networks:
       - clickhouse
+
+  worker-secondary:
+    <<: *tracking_worker
+    profiles: [multi-gpu]
+    deploy:
+      replicas: 1
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${TRACKERMALT_SECOND_GPU_ID:-1}"]
+              capabilities: [gpu]
+
+  worker-dual:
+    <<: *tracking_worker
+    profiles: [dual-gpu]
+    environment:
+      <<: *tracking_environment
+      DEVICE: "0"
+      TRACK_FEATURE_DEVICE: "1"
+    deploy:
+      replicas: 1
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${TRACKERMALT_GPU_ID:-0}", "${TRACKERMALT_SECOND_GPU_ID:-1}"]
+              capabilities: [gpu]
 
 volumes:
   rabbitmq_data:
