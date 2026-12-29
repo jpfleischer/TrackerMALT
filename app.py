@@ -56,15 +56,13 @@ ORTHO_BY_INTERSECTION = {
 }
 
 
-# e.g. hiv00415.mp4 -> 415
 _INTERSECTION_RE = re.compile(r"intersection_(\d+)", re.IGNORECASE)
 
 
 
 def infer_intersection_id_from_path(video_path: Path) -> Optional[str]:
     """
-    Walk parents like .../intersection_2/11 Thursday 2-13-2025/hiv00037.mp4
-    and return '2' (or the full name if you prefer).
+    Return the numeric ID from an intersection_<id> parent directory.
     """
     for parent in video_path.parents:
         m = _INTERSECTION_RE.fullmatch(parent.name)
@@ -86,7 +84,7 @@ INTERSECTION_FALLBACK = os.getenv("INTERSECTION_ID_DEFAULT", "1")
 def select_h_path(video_key: str) -> str:
     """
     Choose which homography npy to use based on filename.
-    Hardcode: hiv00415.mp4 .. hiv00427.mp4 uses alternate H.
+    Use the alternate homography for the shifted camera segment.
     """
     n = parse_hiv_number(video_key)
     if n is None:

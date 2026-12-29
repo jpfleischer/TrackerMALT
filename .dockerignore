@@ -49,3 +49,7 @@ README.local.md
 **/*.zip
 **/*.tar
 **/*.gz
+
+# Local recording inventory and research notes
+services/footage_archive_manifest.json
+TRACKER_COMPARISONS.md
