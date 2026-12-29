@@ -11,6 +11,7 @@ RUN apt-get update && \
     ca-certificates \
     libexpat1 \
     libglib2.0-0 \
+    ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements-constraints.txt requirements-common.txt requirements-api.txt ./

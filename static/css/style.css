@@ -294,6 +294,11 @@ button:disabled {
     color: #174f7a;
 }
 
+.status-archive {
+    background: #e8edf2;
+    color: #435669;
+}
+
 .status-done {
     background: #d4edda;
     color: #155724;

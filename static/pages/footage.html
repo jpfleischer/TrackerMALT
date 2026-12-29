@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Footage Coverage - TrackerMALT</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <style>
+        .footage-page .app-shell { width: calc(100% - 32px); }
+        .footage-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+        .footage-heading .page-title { margin: 0; }
+        .footage-intro { max-width: 850px; line-height: 1.5; }
+        .footage-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 16px 0; }
+        .footage-toolbar label { margin: 0; }
+        .footage-toolbar select { min-width: 200px; margin-top: 5px; }
+        .footage-summary { display: grid; grid-template-columns: repeat(4, minmax(150px, 1fr)); gap: 12px; margin-bottom: 20px; }
+        .footage-stat { padding: 16px; border: 1px solid var(--border); border-radius: 5px; background: white; }
+        .footage-stat span { display: block; color: var(--muted); font-size: 12px; }
+        .footage-stat strong { display: block; margin-top: 7px; color: var(--navy); font-size: 24px; }
+        .coverage-note { margin: 0 0 15px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+        .coverage-scroll { overflow-x: auto; }
+        .coverage-chart { min-width: 780px; }
+        .coverage-axis, .coverage-day { display: grid; grid-template-columns: 150px minmax(420px, 1fr) 175px; gap: 16px; align-items: center; }
+        .coverage-axis { padding: 0 12px 8px; color: var(--muted); font-size: 11px; }
+        .coverage-ticks { display: flex; justify-content: space-between; }
+        .coverage-day { width: 100%; padding: 10px 12px; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: white; color: var(--text); text-align: left; }
+        .coverage-day:hover { background: #f1f6fa; }
+        .coverage-day[aria-pressed="true"] { background: #eaf4fa; box-shadow: inset 4px 0 var(--navy); }
+        .coverage-date { color: var(--navy); font-weight: 600; }
+        .coverage-track { position: relative; display: block; height: 28px; border: 1px solid #ccd8e1; border-radius: 4px; background: #eef3f7; overflow: hidden; }
+        .coverage-gridline { position: absolute; top: 0; bottom: 0; border-left: 1px solid #d2dce4; }
+        .coverage-fill { position: absolute; top: 4px; bottom: 4px; min-width: 2px; border-radius: 2px; background: #117e93; }
+        .coverage-day[aria-pressed="true"] .coverage-fill { background: #00678d; }
+        .coverage-summary { color: var(--muted); font-size: 12px; text-align: right; }
+        .coverage-gap { padding: 9px 12px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
+        .footage-details table { min-width: 780px; }
+        .footage-details td { white-space: nowrap; }
+        .footage-details td:nth-child(2) { white-space: normal; }
+        .footage-empty { padding: 18px 4px; color: var(--muted); }
+        @media (max-width: 800px) { .footage-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+        @media (max-width: 500px) { .footage-summary { grid-template-columns: 1fr 1fr; } .footage-stat strong { font-size: 19px; } }
+    </style>
+    <link rel="stylesheet" href="/static/css/dorfic.css?v=20261226">
+</head>
+<body class="footage-page">
+    <div class="app-shell">
+        <div id="nav-container"></div>
+        <main>
+            <div class="footage-heading">
+                <h1 class="page-title">Footage Coverage</h1>
+                <button id="refreshFootage" class="button-secondary button-small" type="button">Refresh</button>
+            </div>
+            <p class="muted footage-intro">See which days and hours have retained traffic video, including the source archive. Times follow the clock printed on each video; no time-zone conversion is applied.</p>
+            <div class="footage-toolbar">
+                <label for="footageIntersection">Intersection
+                    <select id="footageIntersection"><option value="">All intersections</option></select>
+                </label>
+            </div>
+            <div id="footageMessage" class="message" role="status">Loading footage…</div>
+            <div class="footage-summary" aria-label="Footage summary">
+                <div class="footage-stat"><span>Recordings with timed spans</span><strong id="footageVideoCount">—</strong></div>
+                <div class="footage-stat"><span>Days with footage</span><strong id="footageDayCount">—</strong></div>
+                <div class="footage-stat"><span>Covered clock time</span><strong id="footageCoveredTime">—</strong></div>
+                <div class="footage-stat"><span>Cannot place on chart</span><strong id="footageUnplacedCount">—</strong></div>
+            </div>
+            <p id="footageSourceSummary" class="coverage-note"></p>
+            <section class="card">
+                <h2>Daily timeline</h2>
+                <p class="coverage-note">Each bar marks retained footage. Completed jobs use decoded playback duration; archive-only clips use an estimate from source packets and the next clip's timestamp. Archive clock readings were checked against known timestamps and clip order. Select a day to see its files; blank rows are days with no footage.</p>
+                <div class="coverage-scroll"><div class="coverage-chart">
+                    <div class="coverage-axis" aria-hidden="true"><span>Video clock date</span><div class="coverage-ticks"><span>12 AM</span><span>6 AM</span><span>12 PM</span><span>6 PM</span><span title="Midnight on the next day">12 AM</span></div><span></span></div>
+                    <div id="footageChart"><p class="footage-empty">Loading…</p></div>
+                </div></div>
+            </section>
+            <section class="card footage-details">
+                <h2 id="footageDetailsTitle">Videos for selected day</h2>
+                <div id="footageDetails" class="table-wrapper"><p class="footage-empty">Select a day above.</p></div>
+            </section>
+            <section id="footageUnplacedSection" class="card" hidden>
+                <h2>Footage without a verified span</h2>
+                <p class="coverage-note">These files need a verified clock, duration, or unchanged source before they can be placed on the timeline.</p>
+                <div id="footageUnplaced" class="table-wrapper"></div>
+            </section>
+        </main>
+        <footer>TrackerMALT collaborative research platform</footer>
+    </div>
+    <script src="/static/js/common.js"></script>
+    <script src="/static/js/footage.js?v=20261226-archive2"></script>
+</body>
+</html>

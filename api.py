@@ -19,7 +19,8 @@ from routers import (
     overview,
     system,
     tracksviewer,
-    desktop
+    desktop,
+    footage,
 )
 from routers.jobs import JOBS, JOBS_LOCK, log_queue_listener
 
@@ -59,6 +60,7 @@ app.include_router(geometry.router)
 app.include_router(calibration.router)
 app.include_router(tracksviewer.router)
 app.include_router(desktop.router)
+app.include_router(footage.router)
 
 
 def serve_page(filename: str) -> FileResponse:
@@ -146,6 +148,11 @@ async def jobs_results_page():
 @app.get("/system-page")
 async def system_page():
     return serve_page("system.html")
+
+
+@app.get("/footage-monitor")
+async def footage_monitor_page():
+    return serve_page("footage.html")
 
 
 @app.get("/tracksviewer-page")
