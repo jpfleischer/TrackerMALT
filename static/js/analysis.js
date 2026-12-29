@@ -231,7 +231,10 @@ if (uploadForm) uploadForm.addEventListener("submit", async event => {
 function jobControls(jobId, job) {
     const encodedId = escapeHtml(jobId);
     const controls = [];
-    if (job.status === "done") controls.push(`<button class="button-secondary button-small" type="button" data-job-action="recalculate" data-job-id="${encodedId}">Recalculate braking</button>`);
+    if (job.status === "done") {
+        controls.push(`<button class="button-secondary button-small" type="button" data-job-action="recalculate" data-job-id="${encodedId}">Recalculate braking</button>`);
+        controls.push(`<button class="button-secondary button-small" type="button" data-job-action="retrack" data-job-id="${encodedId}">Reprocess tracking</button>`);
+    }
     if (["queued", "processing"].includes(job.status)) {
         controls.push(`<button class="button-danger button-small" type="button"
             data-job-action="cancel" data-job-id="${encodedId}">Stop</button>`);
@@ -248,6 +251,24 @@ function jobControls(jobId, job) {
         controls.push('<span class="muted">Stopping safely…</span>');
     }
     return controls.join(" ");
+}
+
+function jobProgress(job) {
+    if (!["processing", "cancelling"].includes(job.status)) return "";
+    const progress = job.progress;
+    if (progress?.stage === "tracking" && Number.isSafeInteger(progress.frames) && progress.frames >= 0) {
+        const frames = progress.frames;
+        const total = progress.total_frames;
+        const prefix = progress.lower_bound ? "At least " : "";
+        if (Number.isSafeInteger(total) && total > 0 && frames <= total) {
+            const percent = (100 * frames / total).toFixed(1);
+            return `<div class="job-progress"><progress aria-label="Tracking progress" value="${frames}" max="${total}"></progress>
+                <small>${prefix}${frames.toLocaleString()} / ${progress.total_estimated ? "~" : ""}${total.toLocaleString()} frames · ${percent}%</small></div>`;
+        }
+        return `<div class="job-progress"><progress aria-label="Tracking progress"></progress><small>${prefix}${frames.toLocaleString()} frames processed</small></div>`;
+    }
+    const encodingLabel = progress?.stage === "encoding" && job.message === "Tracking vehicles" ? "<small>Encoding tracked video</small>" : "";
+    return `<div class="job-progress"><progress aria-label="Current processing stage"></progress>${encodingLabel}</div>`;
 }
 
 async function loadJobs() {
@@ -272,6 +293,11 @@ async function loadJobs() {
             const index = ["processing", "cancelling"].includes(status) ? 0 : status === "queued" ? 1 : status === "done" ? 2 : 3;
             groups[index].jobs.push(entry);
         }
+        groups[2].jobs.sort((a, b) => {
+            const left = Date.parse(a[1].completed_at);
+            const right = Date.parse(b[1].completed_at);
+            return (Number.isFinite(right) ? right : -Infinity) - (Number.isFinite(left) ? left : -Infinity);
+        });
         container.innerHTML = groups.map((group, index) => {
             if (index === 3 && !group.jobs.length) return "";
             const heading = `<h3>${group.title} (${group.jobs.length})</h3>`;
@@ -279,14 +305,15 @@ async function loadJobs() {
             const rows = group.jobs.map(([jobId, job]) => `<tr>
             <td class="job-id" title="${escapeHtml(jobId)}">${escapeHtml(jobId.slice(0, 8))}</td>
             <td>${escapeHtml(job.filename)}</td>
+            <td>${job.reported_start_time ? escapeHtml(job.reported_start_time).replace(" ", "<br>") : "—"}</td>
             <td>${escapeHtml(job.intersection_id || "-")}</td>
             <td>${escapeHtml(job.approach_id || "Unassigned")}<br><small>${escapeHtml(job.calibration?.selected_tag || job.calibration?.tag || "Automatic calibration")}</small></td>
             <td>${statusBadge(job.status)}</td>
-            <td>${escapeHtml(job.message || "")}<br><small>${job.braking_settings ? `${job.braking_settings.accel_g} g · ${job.braking_settings.speed_drop} m/s minimum drop` : "Legacy thresholds not recorded"}</small></td>
+            <td>${escapeHtml(job.message || "")}${jobProgress(job)}<br><small>${job.braking_settings ? `${job.braking_settings.accel_g} g · ${job.braking_settings.speed_drop} m/s minimum drop` : "Legacy thresholds not recorded"}</small></td>
             <td class="job-controls">${jobControls(jobId, job)}</td>
         </tr>`).join("");
             return `<section class="job-section">${heading}<div class="table-wrapper"><table>
-                <thead><tr><th>Job</th><th>Video</th><th>Intersection</th><th>Approach ID</th><th>Status</th><th>Message</th><th>Controls</th></tr></thead>
+                <thead><tr><th>Job</th><th>Video</th><th title="Time printed on the first frame of the video">Video start</th><th>Intersection</th><th>Approach ID</th><th>Status</th><th>Message</th><th>Controls</th></tr></thead>
                 <tbody>${rows}</tbody>
             </table></div></section>`;
         }).join("");
@@ -305,6 +332,7 @@ document.addEventListener("click", async (event) => {
     const jobId = button.dataset.jobId;
     const prompts = {
         recalculate: "Recalculate this video's braking events using the thresholds currently shown above? This replaces its existing events using saved observations and the current calibration and geometry, without running video tracking again.",
+        retrack: "Reprocess this video using the current tracking models and braking thresholds? This replaces its stored trajectory observations and braking events.",
         cancel: "Stop this job? Active processing will stop safely between video frames.",
         retry: "Retry this job using the existing uploaded video?",
         remove: "Remove this job from history? The uploaded video will be kept."
@@ -314,10 +342,11 @@ document.addEventListener("click", async (event) => {
     const message = document.getElementById("jobActionMessage");
     try {
         const method = action === "remove" ? "DELETE" : "POST";
-        const suffix = action === "remove" ? "" : `/${action}`;
+        const suffix = action === "remove" ? "" : action === "retrack" ? "/recalculate" : `/${action}`;
         let body;
-        if (action === "recalculate") {
+        if (action === "recalculate" || action === "retrack") {
             body = new FormData();
+            if (action === "retrack") body.append("full_tracking", "true");
             for (const [key, value] of Object.entries(selectedBrakingSettings())) body.append(key, value);
         }
         await fetchJson(`/jobs/${encodeURIComponent(jobId)}${suffix}`, {method, body});

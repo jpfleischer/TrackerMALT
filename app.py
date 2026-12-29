@@ -385,6 +385,7 @@ def process_video_smoothed(
     motion_quality_path=None,
     motion_quality_video=None,
     feature_recovery=None,
+    on_progress=None,
 ) -> Path:
 
     """
@@ -464,6 +465,9 @@ def process_video_smoothed(
         remove_reid_guard = install_reid_feature_guard(model, LOG)
 
         frame_idx = 0
+        last_progress = time.monotonic()
+        if on_progress is not None:
+            on_progress("tracking", frame_idx)
         tracking_started = time.perf_counter()
         trajectory_seconds = 0.0
         for r in results:
@@ -570,6 +574,9 @@ def process_video_smoothed(
 
             writer.write(frame)
             frame_idx += 1
+            if on_progress is not None and time.monotonic() - last_progress >= 5:
+                on_progress("tracking", frame_idx)
+                last_progress = time.monotonic()
 
         quality_complete = True
 
@@ -592,6 +599,8 @@ def process_video_smoothed(
                 pass
 
     tracking_finished = time.perf_counter()
+    if on_progress is not None:
+        on_progress("encoding", frame_idx)
     # compress output video
     use_nvenc = os.getenv("OUT_USE_NVENC", "1") == "1"
 
@@ -849,8 +858,11 @@ def main() -> None:
         job_attempt = None
         feature_recovery = None
         box_writer = None
+        job_started_at = dt.datetime.now(dt.timezone.utc).isoformat()
 
         def report_status(status, message, **values):
+            if status == "processing":
+                values.setdefault("started_at", job_started_at)
             publish_job_status(ch, log_queue, job_id, status, message,
                                attempt=job_attempt, **values)
         try:
@@ -918,6 +930,7 @@ def main() -> None:
             )
             previous_calibration = job_message.get("calibration") if isinstance(job_message, dict) else None
             processing_details = dict(job_message.get("processing") or {}) if isinstance(job_message, dict) else {}
+            processing_details.pop("progress", None)
             tag = calibration_tag(video_key, requested_approach, isect_id, previous_calibration)
 
             approach_id = requested_approach or APPROACH_DEFAULT
@@ -1366,8 +1379,19 @@ def main() -> None:
             else:
                 # New observations must not inherit evidence from an older run.
                 processing_details.pop("motion_quality", None)
-            report_status("processing", "Tracking vehicles",
-                               processing=processing_details)
+            total_estimate = (round(dur_sec * source_metadata[0])
+                              if dur_sec is not None and math.isfinite(dur_sec) and dur_sec > 0 else None)
+            report_status("processing", "Tracking vehicles", processing=processing_details)
+
+            def report_tracking_progress(stage, frames):
+                total = frames if stage == "encoding" else total_estimate
+                message = "Tracking vehicles" if stage == "tracking" else "Encoding tracked video"
+                report_status("processing", message, processing={**processing_details, "progress": {
+                    "attempt": job_attempt, "stage": stage, "frames": frames,
+                    "total_frames": total, "total_estimated": stage == "tracking",
+                    "lower_bound": False,
+                }})
+
             out_video = process_video_smoothed(
                 model=model,
                 video_path=video_path,
@@ -1392,6 +1416,7 @@ def main() -> None:
                 motion_quality_path=quality_path,
                 motion_quality_video=video_key,
                 feature_recovery=feature_recovery,
+                on_progress=report_tracking_progress,
             )
 
             # final ClickHouse flush

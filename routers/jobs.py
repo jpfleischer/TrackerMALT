@@ -35,6 +35,8 @@ from services.rabbitmq import get_rabbitmq_channel, IN_QUEUE, LOG_QUEUE
 from services.clickhouse import CH_DB, clickhouse_query, sql_escape
 from services.braking_settings import DEFAULT_ACCEL_G, default_settings, validate_settings
 from services.job_control import cancellation_path
+from services.job_progress import with_job_progress
+from services.job_recording_clock import with_recording_clock
 
 router = APIRouter(tags=["jobs"])
 
@@ -67,7 +69,8 @@ def observed_worker_job(job_id: str, attempt: int):
 
 @router.post("/jobs/{job_id}/recalculate")
 def recalculate_braking(job_id: str, accel_g: float = Form(...), speed_drop: float = Form(...),
-                        calibration_tag: Optional[str] = Form(None)):
+                        calibration_tag: Optional[str] = Form(None),
+                        full_tracking: bool = Form(False)):
     settings = checked_settings(accel_g, speed_drop)
     # Serialize the status transition so repeated clicks cannot enqueue the same job twice.
     with JOBS_LOCK:
@@ -89,9 +92,16 @@ def recalculate_braking(job_id: str, accel_g: float = Form(...), speed_drop: flo
             if not response.json().get('data', [{}])[0].get('count'):
                 raise HTTPException(409, "Selected calibration profile does not exist for this approach")
             calibration = {**(calibration or {}), 'selected_tag': tag}
+        # A full tracking request invalidates completion evidence, so retries
+        # also regenerate observations rather than reusing the previous run.
+        retrack = full_tracking is True
+        if retrack:
+            calibration = {key: value for key, value in (calibration or {}).items()
+                           if key in ("tag", "selected_tag")}
         attempt = job.get("attempt", 1) + 1
-        if not update_job(job_id, "queued", "Braking recalculation queued", braking_settings=settings,
-                          braking_only=1, error=None, started_at=None, completed_at=None,
+        message = "Full tracking queued" if retrack else "Braking recalculation queued"
+        if not update_job(job_id, "queued", message, braking_settings=settings,
+                          braking_only=0 if retrack else 1, error=None, started_at=None, completed_at=None,
                           worker_id=None, calibration=calibration, attempt=attempt,
                           expected_attempt=attempt - 1, expected_statuses=("done",)):
             raise HTTPException(409, "Job changed before recalculation could be queued")
@@ -520,7 +530,7 @@ async def upload_video(
 
 @router.get("/jobs")
 async def list_jobs():
-    return [[job["id"], job] for job in stored_jobs()]
+    return await run_in_threadpool(lambda: [[job["id"], with_recording_clock(with_job_progress(job))] for job in stored_jobs()])
 
 
 @router.get("/status/{job_id}")
@@ -528,7 +538,7 @@ async def get_job_status(job_id: str):
     job = get_job(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
-    return job
+    return await run_in_threadpool(lambda: with_recording_clock(with_job_progress(job)))
 
 
 @router.post("/jobs/{job_id}/cancel")

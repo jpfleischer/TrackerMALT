@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Video Upload - TrackerMALT</title>
-    <link rel="stylesheet" href="/static/css/style.css">
+    <link rel="stylesheet" href="/static/css/style.css?v=20261223-job-progress">
     <style>
         .analysis-status { margin-top: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 4px; background: #f8fafc; }
         .analysis-status:empty { display: none; }
@@ -32,8 +32,12 @@
         .jobs-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 9px; border-bottom: 1px solid var(--border); }
         .jobs-heading h2 { margin: 0; padding: 0; border: 0; }
         .jobs-note { margin: 12px 0 0; line-height: 1.5; }
-        .job-section td:nth-child(2), .job-section td:nth-child(6) { overflow-wrap: anywhere; }
+        .job-section table { min-width: 1260px; }
+        .job-section td:nth-child(2), .job-section td:nth-child(7) { overflow-wrap: anywhere; }
         .job-section td:nth-child(2) { min-width: 150px; }
+        .job-section td:nth-child(3) { white-space: nowrap; }
+        .job-section td:nth-child(7) { min-width: 220px; }
+        .job-section .status { white-space: nowrap; }
         .job-section { margin-top: 24px; }
         .job-section h3 { margin: 0 0 12px; color: var(--navy); font-size: 15px; }
         .jobs-heading .button-secondary { width: auto; margin: 0; }
@@ -128,7 +132,7 @@
     </div>
 
     <script src="/static/js/common.js"></script>
-    <script src="/static/js/analysis.js?v=20261201-compact-units"></script>
+    <script src="/static/js/analysis.js?v=20261225-video-start"></script>
 </body>
 
 </html>

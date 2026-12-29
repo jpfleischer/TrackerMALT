@@ -28,6 +28,25 @@ class TrackingMeasurementTests(unittest.TestCase):
         np.testing.assert_allclose(measured[1],[[14.5,14.5,26.5,26.5]])
         np.testing.assert_allclose(measured[2],[[0.,33.7,11.3,39.]],atol=1e-5)
 
+    def test_progress_counts_decoded_frames_even_without_vehicles(self):
+        model = Mock()
+        model.track.return_value = iter([Mock(orig_img=np.zeros((40, 40, 3), np.uint8), boxes=None)
+                                         for _ in range(3)])
+        capture = Mock()
+        capture.get.side_effect = lambda prop: 15. if prop == cv2.CAP_PROP_FPS else 40.
+        writer = Mock()
+        writer.isOpened.return_value = True
+        updates = []
+        with tempfile.TemporaryDirectory() as folder, patch('app.cv2.VideoCapture', return_value=capture), \
+                patch('app.cv2.VideoWriter', return_value=writer), patch('app.ffmpeg_compress'), \
+                patch('app.time.monotonic', side_effect=[0, 6, 6, 12, 12, 18, 18]):
+            video = Path(folder)/'source.mp4'
+            video.touch()
+            process_video_smoothed(model, video, Path(folder), 'tracker', 960, .1, .5, [2], 'cpu', .2, 2., .02, .4, 1, 1,
+                on_progress=lambda stage, frames: updates.append((stage, frames)))
+        self.assertEqual(updates, [('tracking', 0), ('tracking', 1), ('tracking', 2), ('tracking', 3), ('encoding', 3)])
+        self.assertEqual(writer.write.call_count, 3)
+
     def test_feature_recovery_receives_unmodified_detector_result(self):
         frame = np.zeros((40,40,3), np.uint8)
         raw = Mock(orig_img=frame)

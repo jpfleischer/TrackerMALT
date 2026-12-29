@@ -88,6 +88,20 @@ class JobAttemptStatusTests(unittest.TestCase):
         self.assertTrue(self.status('processing', 2))
         self.assertTrue(self.status('done', 2))
 
+    def test_full_tracking_requeues_a_completed_recording(self):
+        store.update_job('job', 'done', 'previous result', calibration={'tag': 'original', 'fingerprint': 'completed'},
+                         braking_only=1)
+        with patch.object(jobs, 'publish_job') as publish:
+            queued = jobs.recalculate_braking('job', .25, .6, None, True)
+        self.assertEqual(queued['attempt'], 2)
+        self.assertFalse(queued['braking_only'])
+        self.assertEqual(queued['calibration'], {'tag': 'original'})
+        self.assertEqual(publish.call_args.args[0]['calibration'], {'tag': 'original'})
+        self.assertTrue(self.status('failed', 2))
+        retried = store.retry_job('job')
+        self.assertFalse(retried['braking_only'])
+        self.assertNotIn('fingerprint', retried['calibration'])
+
     def test_queue_failure_restores_result_without_reusing_a_generation(self):
         store.update_job('job', 'done', 'previous result', completed_at='original-time',
                          calibration={'tag':'original'})
