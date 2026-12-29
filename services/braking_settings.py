@@ -1,6 +1,8 @@
 import math
 import os
 
+DEFAULT_ACCEL_G = 0.225
+
 
 def validate_settings(accel_g, speed_drop):
     values = {"accel_g": float(accel_g), "speed_drop": float(speed_drop)}
@@ -11,5 +13,5 @@ def validate_settings(accel_g, speed_drop):
 
 
 def default_settings():
-    return validate_settings(os.getenv("BRAKING_ACCEL_TRIGGER_G", "0.25"),
+    return validate_settings(os.getenv("BRAKING_ACCEL_TRIGGER_G", str(DEFAULT_ACCEL_G)),
                              os.getenv("BRAKING_MIN_DELTA_V", "0.6"))

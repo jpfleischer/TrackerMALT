@@ -33,7 +33,7 @@ from services.jobs_store import (
 )
 from services.rabbitmq import get_rabbitmq_channel, IN_QUEUE, LOG_QUEUE
 from services.clickhouse import CH_DB, clickhouse_query, sql_escape
-from services.braking_settings import default_settings, validate_settings
+from services.braking_settings import DEFAULT_ACCEL_G, default_settings, validate_settings
 from services.job_control import cancellation_path
 
 router = APIRouter(tags=["jobs"])
@@ -130,7 +130,7 @@ async def upload_video_chunk(
     file: UploadFile = File(...),
     upload_id: str = Form(...), offset: int = Form(...), total: int = Form(...),
     filename: str = Form(...), intersection_id: str = Form(...), approach_id: str = Form(...),
-    accel_g: float = Form(0.25), speed_drop: float = Form(0.6),
+    accel_g: float = Form(DEFAULT_ACCEL_G), speed_drop: float = Form(0.6),
     calibration_tag: Optional[str] = Form(None),
 ):
     """Transfer bounded requests; finalize using the normal validation/queue path."""
@@ -415,7 +415,7 @@ async def upload_video(
     file: UploadFile = File(...),
     intersection_id: Optional[str] = Form(None),
     approach_id: str = Form(...),
-    accel_g: float = Form(0.25), speed_drop: float = Form(0.6),
+    accel_g: float = Form(DEFAULT_ACCEL_G), speed_drop: float = Form(0.6),
     calibration_tag: Optional[str] = Form(None),
 ):
     settings = checked_settings(accel_g, speed_drop)

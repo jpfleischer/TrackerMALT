@@ -8,7 +8,7 @@ import os
 import json
 import time
 
-from services.braking_settings import validate_settings
+from services.braking_settings import DEFAULT_ACCEL_G, validate_settings
 
 from .config import G_STD, DetectorConfig, EdgeVetoConfig, SegmentSplitterConfig
 from .detect import compute_braking_for_track
@@ -109,7 +109,7 @@ def detect(
     # or invalidate explicit per-job thresholds.
     settings = settings or {}
     settings = validate_settings(
-        settings.get("accel_g", os.getenv("BRAKING_ACCEL_TRIGGER_G", "0.25")),
+        settings.get("accel_g", os.getenv("BRAKING_ACCEL_TRIGGER_G", str(DEFAULT_ACCEL_G))),
         settings.get("speed_drop", os.getenv("BRAKING_MIN_DELTA_V", "0.6")),
     )
     # Validate every effective calculation input before any reads or writes.

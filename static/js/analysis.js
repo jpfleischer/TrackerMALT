@@ -136,7 +136,7 @@ async function sendVideoChunk(form, onProgress) {
 // Reveal invalid thresholds before the browser focuses their input.
 const brakingSettings = document.getElementById("brakingSettings");
 brakingSettings.addEventListener("invalid", () => { brakingSettings.open = true; }, true);
-let brakingDefaults = {accel_g: 0.25, speed_drop: 0.6};
+let brakingDefaults = {accel_g: 0.225, speed_drop: 0.6};
 function renderBrakingUnits() {
     const input = document.getElementById("brakingAccel");
     const accel = Number(input.value);
