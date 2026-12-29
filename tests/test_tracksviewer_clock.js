@@ -27,7 +27,7 @@ async function clockChecks() {
         };
         let tick,clock=0;
         const video = {currentTime:0,paused:true,play(){this.paused=false;return Promise.resolve();},pause(){this.paused=true;}};
-        const context=vm.createContext({eventOpenVersion:0,Date:BrowserDate,document:{getElementById:id=>elements[id]},
+        const context=vm.createContext({eventOpenVersion:0,URLSearchParams,fetchJson:async()=>({available:false,trajectory:null}),Date:BrowserDate,document:{getElementById:id=>elements[id]},
             performance:{now:()=>clock},playing:false,activeVideoClockOrigin:null,
             videoPlayer:video,tvPlayButton:{},tvPauseButton:{},tvPlaybackSpeed:{value:'2'},tvTimeline:{},
             allTimes:[1000,1067,1133,1200,1267,1333,1400,1467,1533,1600],currentIdx:0,TICK_MS:40,

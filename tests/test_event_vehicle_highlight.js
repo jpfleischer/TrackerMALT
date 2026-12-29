@@ -8,9 +8,11 @@ const context=vm.createContext({brakingEvents:[event],selectedEventIndex:0,selec
  tracksData:[{video:'b.mp4',track_id:12,points:[{t:1000,cam_x:1,cam_y:1}]},{video:'a.mp4',track_id:12,points}],
  videoPlayer:{currentTime:0,readyState:4,seeking:false,style:{display:'block'},dataset:{videoName:'a.mp4',highlightStart:'0',highlightEventKey:'a.mp4::12'},videoWidth:1920,videoHeight:1080},
  videoHighlight:{clientWidth:960,clientHeight:600,width:960,height:600},videoHighlightContext:drawing,
- lastVideoHighlight:null,videoBoxFrame:{width:0,height:0},videoBoxFrameContext:{drawImage(){},getImageData(){return {}; }},annotatedVehicleBox:()=>({left:400,right:560,top:220,bottom:270}),
+ selectedEventSnapshot:null,lastVideoHighlight:null,videoBoxFrame:{width:0,height:0},videoBoxFrameContext:{drawImage(){},getImageData(){return {}; }},annotatedVehicleBox:()=>({left:400,right:560,top:220,bottom:270}),
  window:{devicePixelRatio:2},document:{getElementById:()=>({selectedOptions:[{value:'a.mp4',dataset:{recordingStartMs:'1000'}}]})},COLOR_SELECTED:'#ef4444'});
-for(const name of ['pointsThrough','eventVehiclePosition','drawSelectedVideoVehicle']){const start=source.indexOf('function '+name+'(');assert.ok(start>=0);vm.runInContext(source.slice(start,source.indexOf('\n}',start)+2),context);}
+const functions=['pointsThrough','eventVehiclePosition','drawSelectedVideoVehicle'];
+if(source.includes('function drawSavedEventBox(')) functions.push('drawSavedEventBox');
+for(const name of functions){const start=source.indexOf('function '+name+'(');assert.ok(start>=0);vm.runInContext(source.slice(start,source.indexOf('\n}',start)+2),context);}
 const p=context.eventVehiclePosition(event,context.tracksData,'a.mp4',1000,960,600,1920,1080);
 assert.equal(p.x,480);assert.equal(p.y,300,'Contain letterboxing must offset the marker');
 assert.equal(context.eventVehiclePosition(event,context.tracksData,'b.mp4',1000,960,600,1920,1080),null,'Track IDs from another video must never match');

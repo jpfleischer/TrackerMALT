@@ -1,6 +1,7 @@
 """Inference/iteration/annotation failure must close the owned video writer."""
 import tempfile,unittest
 from pathlib import Path
+from tracking_fixtures import tracking_model
 from unittest.mock import Mock,patch
 import numpy as np
 import app
@@ -10,7 +11,7 @@ class TrackingWriterCleanupTests(unittest.TestCase):
   for failure in ('model_start','iteration','annotation'):
    with self.subTest(failure=failure),tempfile.TemporaryDirectory() as folder:
     root=Path(folder);source=root/'source.mp4';source.touch()
-    error=RuntimeError('Expected '+failure);model=Mock();writer=Mock();writer.isOpened.return_value=True
+    error=RuntimeError('Expected '+failure);model=tracking_model();writer=Mock();writer.isOpened.return_value=True
     frame=Mock(orig_img=np.zeros((40,40,3),np.uint8),boxes=None)
     if failure=='model_start':model.track.side_effect=error
     elif failure=='iteration':

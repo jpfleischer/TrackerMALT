@@ -2,6 +2,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from tracking_fixtures import tracking_model
 from unittest.mock import Mock, patch
 import cv2
 import numpy as np
@@ -17,7 +18,7 @@ class TrackingMeasurementTests(unittest.TestCase):
                 getattr(boxes,name).cpu.return_value.numpy.return_value=np.asarray(values)
             boxes.__len__=Mock(return_value=1)
             results.append(Mock(orig_img=np.zeros((40,40,3),np.uint8),boxes=boxes))
-        model=Mock();model.track.return_value=iter(results)
+        model=tracking_model();model.track.return_value=iter(results)
         capture=Mock();capture.get.side_effect=lambda prop:15. if prop==cv2.CAP_PROP_FPS else 40.
         writer=Mock();writer.isOpened.return_value=True
         measured=[]
@@ -29,7 +30,7 @@ class TrackingMeasurementTests(unittest.TestCase):
         np.testing.assert_allclose(measured[2],[[0.,33.7,11.3,39.]],atol=1e-5)
 
     def test_progress_counts_decoded_frames_even_without_vehicles(self):
-        model = Mock()
+        model = tracking_model()
         model.track.return_value = iter([Mock(orig_img=np.zeros((40, 40, 3), np.uint8), boxes=None)
                                          for _ in range(3)])
         capture = Mock()
@@ -49,15 +50,17 @@ class TrackingMeasurementTests(unittest.TestCase):
 
     def test_feature_recovery_receives_unmodified_detector_result(self):
         frame = np.zeros((40,40,3), np.uint8)
-        raw = Mock(orig_img=frame)
         boxes = Mock()
         for name, values in [('id',[1]), ('cls',[2]), ('conf',[.9]), ('xyxy',[[1.,2.,11.,12.]])]:
             getattr(boxes,name).cpu.return_value.numpy.return_value=np.asarray(values)
         boxes.__len__=Mock(return_value=1)
-        model=Mock(task='segment', callbacks={'on_predict_postprocess_end': []})
+        raw = Mock(orig_img=frame, boxes=boxes, feats=None)
+        model=tracking_model(task='segment')
+        original_callbacks = list(model.callbacks["on_predict_postprocess_end"])
         def track(**kwargs):
             for callback in model.callbacks['on_predict_postprocess_end']:
-                callback(Mock(results=[raw]))
+                callback(Mock(results=[raw], dataset=Mock(mode='video'), args=Mock(task='segment'),
+                              trackers=[Mock(args=Mock(with_reid=False))]))
             yield Mock(orig_img=frame, boxes=boxes)
         model.track.side_effect=track
         capture=Mock();capture.get.side_effect=lambda prop:15. if prop==cv2.CAP_PROP_FPS else 40.
@@ -68,7 +71,7 @@ class TrackingMeasurementTests(unittest.TestCase):
             process_video_smoothed(model,video,Path(folder),'tracker',960,.1,.5,[2],'cpu',.2,2.,.02,.4,1,1,
                                    feature_recovery=recovery)
         self.assertIs(recovery.observe.call_args.kwargs['prediction'],raw)
-        self.assertEqual(model.callbacks['on_predict_postprocess_end'],[])
+        self.assertEqual(model.callbacks['on_predict_postprocess_end'], original_callbacks)
 
     def test_invalid_or_fully_clipped_boxes_are_not_measured_or_drawn(self):
         boxes=Mock()
@@ -79,7 +82,7 @@ class TrackingMeasurementTests(unittest.TestCase):
                             ('conf',np.arange(7)/10.),('xyxy',raw)]:
             getattr(boxes,name).cpu.return_value.numpy.return_value=np.asarray(values)
         boxes.__len__=Mock(return_value=7)
-        model=Mock();model.track.return_value=iter([Mock(orig_img=np.zeros((40,40,3),np.uint8),boxes=boxes)])
+        model=tracking_model();model.track.return_value=iter([Mock(orig_img=np.zeros((40,40,3),np.uint8),boxes=boxes)])
         capture=Mock();capture.get.side_effect=lambda prop:15. if prop==cv2.CAP_PROP_FPS else 40.
         writer=Mock();writer.isOpened.return_value=True
         measured=Mock()
@@ -101,7 +104,7 @@ class SourcePreflightTests(unittest.TestCase):
                                   (15.,0.,40.),(15.,40.,40.5)]:
             capture=Mock();capture.get.side_effect=lambda prop:{cv2.CAP_PROP_FPS:fps,cv2.CAP_PROP_FRAME_WIDTH:width,cv2.CAP_PROP_FRAME_HEIGHT:height}[prop]
             with self.subTest(fps=fps,width=width,height=height), tempfile.TemporaryDirectory() as folder, patch('app.cv2.VideoCapture',return_value=capture), patch('app.cv2.VideoWriter') as writer:
-                model=Mock();video=Path(folder)/'source.mp4';video.touch()
+                model=tracking_model();video=Path(folder)/'source.mp4';video.touch()
                 with self.assertRaises(RuntimeError):
                     process_video_smoothed(model,video,Path(folder),'tracker',960,.35,.5,[2],'cpu',.2,2.,.02,.4,1,1)
                 model.track.assert_not_called();writer.assert_not_called();capture.release.assert_called_once()
@@ -109,7 +112,7 @@ class SourcePreflightTests(unittest.TestCase):
     def test_inconsistent_decoded_frame_cannot_be_measured_or_written(self):
         for frame in [None,np.zeros((39,40,3),np.uint8)]:
             capture=Mock();capture.get.side_effect=lambda prop:15. if prop==cv2.CAP_PROP_FPS else 40.
-            model=Mock();model.track.return_value=iter([Mock(orig_img=frame,boxes=None)])
+            model=tracking_model();model.track.return_value=iter([Mock(orig_img=frame,boxes=None)])
             writer=Mock();writer.isOpened.return_value=True;measured=Mock()
             with self.subTest(frame_is_none=frame is None),tempfile.TemporaryDirectory() as folder,patch('app.cv2.VideoCapture',return_value=capture),patch('app.cv2.VideoWriter',return_value=writer),patch('app.ffmpeg_compress') as compress:
                 video=Path(folder)/'source.mp4';video.touch()

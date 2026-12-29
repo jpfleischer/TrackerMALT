@@ -9,7 +9,7 @@ const context = vm.createContext({document:{getElementById:()=>container},
                    {track_id:9,avg_decel:null,dv:null,a_min:null,severity:'mild'}],
     selectedEventIndex:0,eventSortKey:'event_ts',eventSortDirection:'asc',
     escapeHtml:value=>String(value??''),displayVideoName:value=>value||''});
-for (const name of ['eventMetric','renderEvents','sortEvents']) {
+for (const name of ['eventMetric','eventSourceClass','renderEvents','sortEvents']) {
     const start=source.indexOf('function '+name+'(');assert.ok(start>=0);
     vm.runInContext(source.slice(start,source.indexOf('\n}',start)+2),context);
 }

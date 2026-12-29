@@ -3,6 +3,7 @@ import unittest
 import json
 import tempfile
 from pathlib import Path
+from tracking_fixtures import tracking_model
 from unittest.mock import Mock
 from unittest.mock import patch
 
@@ -97,7 +98,7 @@ class MotionQualityTests(unittest.TestCase):
                     getattr(boxes,name).cpu.return_value.numpy.return_value=np.asarray(value)
                 boxes.__len__=Mock(return_value=1)
                 results.append(Mock(orig_img=np.zeros((40,40,3),np.uint8),boxes=None if index==1 else boxes))
-            model=Mock();model.track.return_value=iter(results)
+            model=tracking_model();model.track.return_value=iter(results)
             capture=Mock();capture.get.side_effect=lambda prop:15. if prop==cv2.CAP_PROP_FPS else 40.
             writer=Mock();writer.isOpened.return_value=True
             frames=[];writer.write.side_effect=lambda frame:frames.append(frame.copy())
@@ -125,7 +126,7 @@ class MotionQualityTests(unittest.TestCase):
         for name,value in [('id',[42]),('cls',[2]),('conf',[.9]),('xyxy',[[10.,10.,30.,30.]])]:
             getattr(boxes,name).cpu.return_value.numpy.return_value=np.asarray(value)
         boxes.__len__=Mock(return_value=1)
-        model=Mock();model.track.return_value=iter([Mock(orig_img=np.zeros((40,40,3),np.uint8),boxes=boxes)])
+        model=tracking_model();model.track.return_value=iter([Mock(orig_img=np.zeros((40,40,3),np.uint8),boxes=boxes)])
         capture=Mock();capture.get.side_effect=lambda prop:15. if prop==cv2.CAP_PROP_FPS else 40.
         writer=Mock();writer.isOpened.return_value=True
         with tempfile.TemporaryDirectory() as folder,patch.dict('os.environ',{'TRACK_MOTION_QUALITY_ENABLED':'0'}),patch('app.cv2.VideoCapture',return_value=capture),patch('app.cv2.VideoWriter',return_value=writer),patch('app.ffmpeg_compress'):
