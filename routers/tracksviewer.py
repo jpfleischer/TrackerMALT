@@ -159,6 +159,7 @@ def list_braking_events(
     SELECT e.intersection_id, e.approach_id, e.video, e.track_id, e.class,
            e.t_start, e.t_end, e.v_start, e.v_end, e.dv, e.a_min, e.avg_decel,
            e.severity, e.created_at, e.event_ts,
+           JSONExtractString(e.trajectory_snapshot, 'source') AS detection_source,
            (g.geometry_updated_at > e.created_at) AS needs_recalculation
     FROM trajectories.braking_events e
     LEFT JOIN (SELECT intersection_id, approach_id, max(created_at) geometry_updated_at
@@ -202,6 +203,37 @@ def delete_braking_event(
         if not response.ok:
             raise HTTPException(status_code=500, detail=f"ClickHouse error: {response.text}")
     return {"status": "deleted"}
+
+
+@router.get("/events/trajectory")
+def get_braking_event_trajectory(
+    intersection_id: str = Query(...), approach_id: str = Query(...),
+    video: str = Query(...), track_id: int = Query(..., ge=0),
+    t_start: float = Query(...), t_end: float = Query(...),
+    created_at: str = Query(...),
+):
+    """Return the saved detection inputs from this exact published event row."""
+    import math
+    if not math.isfinite(t_start) or not math.isfinite(t_end):
+        raise HTTPException(status_code=422, detail="Invalid event time")
+    sql = f"""
+    SELECT trajectory_snapshot FROM trajectories.braking_events
+    WHERE intersection_id = '{sql_escape(intersection_id)}'
+      AND approach_id = '{sql_escape(approach_id)}'
+      AND video = '{sql_escape(video)}'
+      AND track_id = {int(track_id)}
+      AND abs(t_start - {float(t_start)}) < 0.000001
+      AND abs(t_end - {float(t_end)}) < 0.000001
+      AND created_at = '{sql_escape(created_at)}'
+    LIMIT 1 FORMAT JSONEachRow
+    """
+    response = ch_query(sql)
+    if not response.ok:
+        raise HTTPException(status_code=500, detail=f"ClickHouse error: {response.text}")
+    if not response.text.strip():
+        raise HTTPException(status_code=404, detail="Braking event no longer exists")
+    snapshot = json.loads(response.text.splitlines()[0])["trajectory_snapshot"]
+    return {"available": bool(snapshot), "trajectory": json.loads(snapshot) if snapshot else None}
 
 
 @router.get("/events/export")

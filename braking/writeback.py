@@ -37,12 +37,14 @@ def ensure_braking_events_schema(ch: ClickHouseHTTP) -> None:
         severity        String,
 
         event_ts        Nullable(DateTime64(3)),
+        trajectory_snapshot String DEFAULT '',
         created_at      DateTime DEFAULT now()
     )
     ENGINE = MergeTree
     ORDER BY (intersection_id, approach_id, video, track_id, t_start)
     """
     ch._post_sql(sql, use_db=False)
+    ch._post_sql(f"ALTER TABLE {db}.braking_events ADD COLUMN IF NOT EXISTS trajectory_snapshot String DEFAULT ''", use_db=False)
 
 
 def _dt64ms_to_str(dt64) -> str:
@@ -72,6 +74,7 @@ def event_rows(events):
             "severity": ev.severity,
             # Nullable(DateTime64(3)) accepts string or null in JSONEachRow
             "event_ts": None if ev.event_ts is None else _dt64ms_to_str(ev.event_ts),
+            "trajectory_snapshot": ev.trajectory_snapshot,
         }
         lines.append(json.dumps(row, separators=(",", ":"), allow_nan=False))
 

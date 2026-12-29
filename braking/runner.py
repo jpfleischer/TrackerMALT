@@ -14,6 +14,7 @@ from .config import G_STD, DetectorConfig, EdgeVetoConfig, SegmentSplitterConfig
 from .detect import compute_braking_for_track
 from .geometry import fetch_geometry, approach_side_sign
 from .track import fetch_tracks
+from .snapshot import event_snapshot, attach_event_boxes
 from .writeback import ensure_braking_events_schema, replace_braking_events
 
 
@@ -55,6 +56,8 @@ def detect_and_store(
     on_geometry=None,
     motion_quality=None,
     feature_measurements=None,
+    box_evidence=None,
+    position_provenance=None,
 ) -> int:
     """Detect and idempotently store events for one completed video."""
     started = time.perf_counter()
@@ -71,6 +74,8 @@ def detect_and_store(
         on_geometry=on_geometry,
         motion_quality=motion_quality,
         feature_measurements=feature_measurements,
+        box_evidence=box_evidence,
+        position_provenance=position_provenance,
     )
     detected = time.perf_counter()
     ensure_braking_events_schema(ch)
@@ -95,6 +100,8 @@ def detect(
     on_geometry=None,
     motion_quality=None,
     feature_measurements=None,
+    box_evidence=None,
+    position_provenance=None,
 ):
     """Run the established detector without modifying ClickHouse."""
     # Validate before calculation/writeback, including legacy jobs and defaults.
@@ -207,7 +214,19 @@ def detect(
                 seg_cfg=SegmentSplitterConfig(),
                 edge_cfg=edge_cfg,
             )
+            for event in run_events:
+                event.trajectory_snapshot = event_snapshot(
+                    event, run, corrected=corrected, fps=fps,
+                    frame_width=frame_width, frame_height=frame_height,
+                    provenance=position_provenance,
+                )
             events.extend(run_events)
+
+    if box_evidence and events:
+        attach_event_boxes(
+            events, box_evidence, video=video, intersection_id=intersection_id,
+            fps=fps, frame_width=frame_width, frame_height=frame_height,
+        )
 
     LOG.info("Braking inputs video=%s geometry_seconds=%.3f fetch_parse_seconds=%.3f detector_seconds=%.3f tracks=%d observations=%d",
              video, tracks_started - geometry_started, detector_started - tracks_started,

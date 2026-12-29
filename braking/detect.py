@@ -40,6 +40,7 @@ class BrakingEvent:
     edge_dist_px: float
 
     event_ts: Optional[np.datetime64] = None
+    trajectory_snapshot: str = ""
 
 
 class DebugGate:

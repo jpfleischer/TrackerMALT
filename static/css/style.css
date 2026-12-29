@@ -28,6 +28,11 @@ body {
     margin: 0 auto;
 }
 
+.tracks-page .app-shell,
+.calibration-page .app-shell {
+    width: calc(100% - 32px);
+}
+
 header {
     padding: 28px 0 20px;
     border-bottom: 2px solid var(--navy);

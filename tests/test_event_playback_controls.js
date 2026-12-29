@@ -22,7 +22,8 @@ const c=vm.createContext({videoPlayer:video,videoPlaceholder:{style:{}},videoHig
  videoTimeline:elements.tvVideoTimeline,tvPlayButton:elements.tvPlayButton,tvPauseButton:elements.tvPauseButton,
  tvTimeline:{},tvPlaybackSpeed:{value:'1'},activeVideoClockOrigin:null,allTimes:[1000,1067,1133,2000],currentIdx:0,playing:false,playInterval:null,
  performance:{now:()=>0},TICK_MS:40,setInterval:fn=>{tick=fn;timers.add(++interval);return interval;},clearInterval:id=>timers.delete(id),
- document:{getElementById:id=>elements[id]},displayVideoName:x=>x,drawSelectedVideoVehicle(){},drawTracks(){},updateSelectedTrackPanel(){}
+ document:{getElementById:id=>elements[id]},displayVideoName:x=>x,drawSelectedVideoVehicle(){},drawTracks(){},updateSelectedTrackPanel(){},
+ URLSearchParams,fetchJson:async()=>({available:false,trajectory:null})
 });
 function load(name){const i=source.indexOf('function '+name+'(');assert.ok(i>=0);vm.runInContext(source.slice(source.slice(i-6,i)==='async '?i-6:i,source.indexOf('\n}',i)+2),c);}
 for(const name of ['formatVideoTime','updateVideoControls','openProcessedVideo','startPlayback','stopPlayback','syncMapToVideo'])load(name);

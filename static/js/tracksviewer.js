@@ -70,6 +70,7 @@ let playInterval = null;
 let selectedTrackId = null;
 let brakingEvents = [];
 let selectedEventIndex = -1;
+let selectedEventSnapshot = null;
 let tracksAbortController = null;
 let videosLoadVersion = 0, approachesLoadVersion = 0, eventsLoadVersion = 0, eventOpenVersion = 0;
 let eventSortKey = "event_ts";
@@ -461,6 +462,7 @@ function renderTrackTable() {
 
 function selectTrack(trackKey) {
     ++eventOpenVersion;
+    selectedEventSnapshot = null;
     videoPlayer.dataset.highlightEventKey = "";
     selectedTrackId = trackKey;
     updateSelectedTrackPanel();
@@ -942,6 +944,7 @@ async function loadTracks() {
 
 function clearTracks(invalidateEvent = true) {
     if (invalidateEvent) ++eventOpenVersion;
+    selectedEventSnapshot = null;
     tvLoadTracksButton.disabled = false;
     tvLoadTracksButton.textContent = "Load trajectories";
     videoPlayer.dataset.highlightEventKey = "";
@@ -1061,6 +1064,66 @@ const videoBoxFrame = document.createElement("canvas");
 const videoBoxFrameContext = videoBoxFrame.getContext("2d", {willReadFrequently: true});
 let lastVideoHighlight = null;
 
+function drawSavedEventPosition(context, snapshot, mediaTime, width, height) {
+    if (!snapshot || snapshot.schema !== 1 || !Array.isArray(snapshot.points) ||
+            snapshot.frame_width !== videoPlayer.videoWidth ||
+            snapshot.frame_height !== videoPlayer.videoHeight ||
+            !Number.isFinite(mediaTime) || !Number.isFinite(snapshot.fps) || snapshot.fps <= 0) return;
+    const frame = Math.round(mediaTime * snapshot.fps);
+    const pointIndex = snapshot.points.findIndex(p => p[0] === frame);
+    if (pointIndex < 0) return; // No invented position in an occlusion or gap.
+    const point = snapshot.points[pointIndex];
+    if (!Number.isFinite(point[2]) || !Number.isFinite(point[3])) return;
+    const scale = Math.min(width / snapshot.frame_width, height / snapshot.frame_height);
+    const offsetX = (width - snapshot.frame_width * scale) / 2;
+    const offsetY = (height - snapshot.frame_height * scale) / 2;
+    const xy = p => [offsetX + p[2] * scale, offsetY + p[3] * scale];
+    const color = snapshot.source === "cotracker3" ? "#00e5ff" : "#ffcf48";
+    context.strokeStyle = color;
+    context.fillStyle = color;
+    context.lineWidth = 2.5;
+    context.beginPath();
+    for (let i = Math.max(0, pointIndex - Math.ceil(snapshot.fps)); i <= pointIndex; i++) {
+        const p = snapshot.points[i];
+        if (!Number.isFinite(p[2]) || !Number.isFinite(p[3])) continue;
+        const [x, y] = xy(p);
+        if (i > 0 && snapshot.points[i - 1][0] === p[0] - 1 && i > Math.max(0, pointIndex - Math.ceil(snapshot.fps))) context.lineTo(x, y);
+        else context.moveTo(x, y);
+    }
+    context.stroke();
+    const [x, y] = xy(point);
+    context.beginPath();
+    context.arc(x, y, 6, 0, 2 * Math.PI);
+    context.fill();
+    context.strokeStyle = "#10202a";
+    context.stroke();
+    context.font = "bold 12px sans-serif";
+    context.fillText(snapshot.source === "cotracker3" ? "CoTracker position" : "Saved box position", x + 10, y - 9);
+}
+
+function drawSavedEventBox(context, snapshot, mediaTime, width, height) {
+    if (!snapshot || !Array.isArray(snapshot.boxes) ||
+            snapshot.frame_width !== videoPlayer.videoWidth ||
+            snapshot.frame_height !== videoPlayer.videoHeight ||
+            !Number.isFinite(mediaTime) || !Number.isFinite(snapshot.fps) || snapshot.fps <= 0) return false;
+    const frame = Math.round(mediaTime * snapshot.fps);
+    const entry = snapshot.boxes.find(box => box[0] === frame);
+    // Box evidence is exact-frame only. A gap must not fall back to image search.
+    if (!entry) return true;
+    const [, x1, y1, x2, y2] = entry;
+    if (![x1, y1, x2, y2].every(Number.isFinite) ||
+            x1 < 0 || y1 < 0 || x2 > snapshot.frame_width ||
+            y2 > snapshot.frame_height || x2 <= x1 || y2 <= y1) return true;
+    const scale = Math.min(width / snapshot.frame_width, height / snapshot.frame_height);
+    const offsetX = (width - snapshot.frame_width * scale) / 2;
+    const offsetY = (height - snapshot.frame_height * scale) / 2;
+    context.strokeStyle = COLOR_SELECTED;
+    context.lineWidth = Math.max(4, 8 * scale);
+    context.strokeRect(offsetX + x1 * scale, offsetY + y1 * scale,
+        (x2 - x1) * scale, (y2 - y1) * scale);
+    return true;
+}
+
 function eventVehiclePosition(event, tracks, videoName, timestamp, width, height, frameWidth, frameHeight) {
     if (!event || event.video !== videoName || !Number.isFinite(timestamp) ||
             Math.min(width, height, frameWidth, frameHeight) <= 0) return null;
@@ -1130,15 +1193,18 @@ function drawSelectedVideoVehicle(mediaTime = videoPlayer?.currentTime) {
     if (!event || videoPlayer.dataset.highlightEventKey !== `${event.video}::${event.track_id}` ||
             selectedTrackId !== `${event.video}::${event.track_id}` ||
             videoPlayer.readyState < 2 || videoPlayer.seeking || videoPlayer.style.display === "none") return;
+    if (typeof selectedEventSnapshot !== "undefined" && selectedEventSnapshot)
+        drawSavedEventPosition(context, selectedEventSnapshot, mediaTime, width, height);
+    if (!videoPlayer.dataset.highlightStart) return;
+    const start = Number(videoPlayer.dataset.highlightStart);
+    if (!Number.isFinite(start) || mediaTime < start || mediaTime > Number(event.t_end) + 5) return;
+    if (drawSavedEventBox(context, selectedEventSnapshot, mediaTime, width, height)) return;
     const option = document.getElementById("tvVideo").selectedOptions[0];
     const origin = option?.value === event.video ? option.dataset.recordingStartMs : null;
     if (origin == null || origin === "" || !Number.isFinite(Number(origin))) return;
     const position = eventVehiclePosition(event, tracksData, videoPlayer.dataset.videoName,
         Number(origin) + mediaTime * 1000, width, height, videoPlayer.videoWidth, videoPlayer.videoHeight);
     if (!position) return;
-    if (!videoPlayer.dataset.highlightStart) return;
-    const start = Number(videoPlayer.dataset.highlightStart);
-    if (!Number.isFinite(start) || mediaTime < start || mediaTime > Number(event.t_end) + 5) return;
     // Match the painted tracking rectangle at the recorded footpoint. Hide an
     // ambiguous/missing match instead of inventing a vehicle-sized rectangle.
     const frameScale = Math.min(1, 960 / videoPlayer.videoWidth);
@@ -1272,13 +1338,21 @@ function eventMetric(value) {
     return value != null && Number.isFinite(Number(value)) ? Number(value).toFixed(2) : "—";
 }
 
+function eventSourceClass(event) {
+    if (event.detection_source === "cotracker3") return "event-source-cotracker";
+    if (event.detection_source === "box") return "event-source-box";
+    return "";
+}
+
 function renderEvents() {
     const container = document.getElementById("tvEventsTable");
+    const count = document.getElementById("tvEventCount");
+    if (count) count.textContent = `${brakingEvents.length} braking event${brakingEvents.length === 1 ? "" : "s"} loaded.`;
     if (!brakingEvents.length) {
         container.innerHTML = '<p class="muted" style="padding:8px">No braking events loaded.</p>';
         return;
     }
-    const rows = brakingEvents.map((event, index) => `<tr data-event-index="${index}" class="${index === selectedEventIndex ? "event-row-selected" : ""}">
+    const rows = brakingEvents.map((event, index) => `<tr data-event-index="${index}" class="${index === selectedEventIndex ? "event-row-selected" : ""} ${eventSourceClass(event)}">
         <td><button class="event-open" data-open-event="${index}" title="Open event" aria-label="Open event">▶</button></td>
         <td>${escapeHtml(event.event_ts || "-")}</td><td>${escapeHtml(event.severity)}${event.needs_recalculation ? '<br><small title="Saved map/calibration/geometry changed or is unavailable, or analysis is incomplete. Recalculate braking from Upload.">Recalculate braking</small>' : ''}</td>
         <td>${escapeHtml(displayVideoName(event.video))}</td><td>${escapeHtml(event.track_id)}</td><td>${escapeHtml(event.class)}</td>
@@ -1350,6 +1424,7 @@ async function loadEvents() {
 
 async function openEvent(index) {
     const version = ++eventOpenVersion;
+    selectedEventSnapshot = null;
     const event = brakingEvents[index];
     if (!event) return;
     selectedEventIndex = index;
@@ -1383,6 +1458,19 @@ async function openEvent(index) {
     openProcessedVideo(event.video, Number(event.t_start) - 1.5);
     const loaded = await loadTracks();
     if (!loaded || version !== eventOpenVersion || brakingEvents[selectedEventIndex] !== event) return;
+    const trajectoryParams = new URLSearchParams({intersection_id:event.intersection_id, approach_id:event.approach_id,
+        video:event.video, track_id:String(event.track_id), t_start:String(event.t_start),
+        t_end:String(event.t_end), created_at:event.created_at});
+    let trajectoryUnavailable = false;
+    try {
+        const saved = await fetchJson(`/api/tracksviewer/events/trajectory?${trajectoryParams}`);
+        if (version !== eventOpenVersion || brakingEvents[selectedEventIndex] !== event) return;
+        selectedEventSnapshot = saved.trajectory;
+        trajectoryUnavailable = !saved.available;
+    } catch (error) {
+        if (version !== eventOpenVersion || brakingEvents[selectedEventIndex] !== event) return;
+        trajectoryUnavailable = true;
+    }
     selectedTrackId = `${event.video}::${event.track_id}`;
     if (timestamp != null && allTimes.length) {
         const target = (startTimestamp ?? timestamp) - 1500;
@@ -1395,8 +1483,8 @@ async function openEvent(index) {
         startPlayback();
     }, selectedTrackId, clockOrigin);
     showMessage(document.getElementById("tvEventMessage"),
-        `${displayVideoName(event.video)} · track ${event.track_id} · ${event.severity}${event.needs_recalculation ? ' · Saved inputs changed or analysis pending: review setup and recalculate braking' : ''}`,
-        event.needs_recalculation ? "warning" : "success");
+        `${displayVideoName(event.video)} · track ${event.track_id} · ${event.severity}${event.needs_recalculation ? ' · Saved inputs changed or analysis pending: review setup and recalculate braking' : ''}${trajectoryUnavailable ? ' · Position history unavailable; recalculate braking to save it' : ' · Saved detection positions shown on video'}`,
+        event.needs_recalculation || trajectoryUnavailable ? "warning" : "success");
 }
 
 async function deleteEvent(index) {

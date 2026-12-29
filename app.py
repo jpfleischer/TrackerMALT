@@ -848,6 +848,7 @@ def main() -> None:
         recycle_worker = True
         job_attempt = None
         feature_recovery = None
+        box_writer = None
 
         def report_status(status, message, **values):
             publish_job_status(ch, log_queue, job_id, status, message,
@@ -1100,6 +1101,15 @@ def main() -> None:
                     on_geometry=publish_braking_inputs,
                     motion_quality=motion_quality,
                     feature_measurements=feature_measurements,
+                    box_evidence=processing_details.get("box_evidence"),
+                    position_provenance={
+                        "job_id": job_id,
+                        "job_attempt": job_attempt,
+                        "calibration": version["fingerprint"],
+                        **({"evidence_sha256": reference["sha256"],
+                            "feature_algorithm": reference["algorithm"]}
+                           if reference and feature_measurements is not None else {}),
+                    },
                 )
                 publish_log(ch, log_queue, f"[ULTRA] Stored {count} braking events for {video_key}")
                 return count
@@ -1251,6 +1261,14 @@ def main() -> None:
                 )
 
             ch_rows: List[str] = []
+            from braking.boxes import BoxEvidenceWriter
+            box_writer = BoxEvidenceWriter(
+                (out_root / job_id if job_id else out_root) / video_path.stem /
+                f"{video_path.stem}_tracking_boxes_{uuid.uuid4().hex}.jsonl.gz",
+                video=video_key, intersection_id=isect_id,
+                fps=source_metadata[0], frame_width=source_metadata[1],
+                frame_height=source_metadata[2],
+            ) if ch_client is not None else None
 
             def on_detections(frame_idx, fps, ids, clss, confs, xyxy_i, vstart, frame_w, frame_h):
                 if ch_client is None:
@@ -1272,6 +1290,8 @@ def main() -> None:
                     return
 
                 ts_str = ts.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+                if box_writer is not None:
+                    box_writer.record(frame_idx, ids, xyxy_i)
 
                 for j, tid in enumerate(ids):
                     x1, y1, x2, y2 = map(float, xyxy_i[j])
@@ -1314,6 +1334,7 @@ def main() -> None:
 
             processing_details["tracking"] = tracker_processing_details
             processing_details.pop("feature_recovery", None)
+            processing_details.pop("box_evidence", None)
             feature_recovery = None
             if feature_enabled:
                 import torch
@@ -1382,6 +1403,11 @@ def main() -> None:
                     publish_log(ch, log_queue, f"[ULTRA][ERROR] Final ClickHouse flush failed: {e}")
                     raise
 
+            if box_writer is not None:
+                processing_details["box_evidence"] = {
+                    **box_writer.finish(), "job_attempt": job_attempt,
+                }
+
             if feature_recovery is not None:
                 from feature_tracking.evidence import write_evidence
                 report_status("processing", "Completing feature-based road measurements", processing=processing_details)
@@ -1433,6 +1459,8 @@ def main() -> None:
             # Don't poison-loop forever
             ch.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
         finally:
+            if box_writer is not None:
+                box_writer.abort()
             if feature_recovery is not None:
                 feature_recovery.close()
             # Full tracking and failed jobs recycle the process to release CUDA
