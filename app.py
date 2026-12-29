@@ -407,6 +407,9 @@ def process_video_smoothed(
     quality_monitor = None
     quality_output = None
     quality_complete = False
+    remove_reid_guard = None
+
+
     try:
         if not writer.isOpened():
             raise RuntimeError(f"Could not open VideoWriter: {out_video}")
@@ -446,6 +449,8 @@ def process_video_smoothed(
             verbose=False,
             save=False,      # we write ourselves
         )
+        from trackers.reid_guard import install_reid_feature_guard
+        remove_reid_guard = install_reid_feature_guard(model, LOG)
 
         frame_idx = 0
         tracking_started = time.perf_counter()
@@ -544,6 +549,8 @@ def process_video_smoothed(
         quality_complete = True
 
     finally:
+        if remove_reid_guard is not None:
+            remove_reid_guard()
         writer.release()
         if quality_output is not None:
             try:
