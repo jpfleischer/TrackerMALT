@@ -20,18 +20,36 @@
         @media (max-width: 850px) { .workflow-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
         @media (max-width: 520px) { .workflow-steps { grid-template-columns: 1fr; } }
     </style>
+    <link rel="stylesheet" href="/static/css/dorfic.css?v=20261226">
 </head>
 <body>
     <div class="app-shell">
         <div id="nav-container"></div>
 
         <main>
-            <h1 class="page-title">TrackerMALT Workflow</h1>
-            <div class="card">
-                <p class="home-intro">
-                    Prepare an intersection once, then submit traffic videos for processing and review the completed tracks.
-                </p>
+            <section class="home-hero" aria-labelledby="homeTitle">
+                <div class="home-hero-copy">
+                    <span class="eyebrow">Traffic intelligence / Research workspace</span>
+                    <h1 id="homeTitle">From video to <em>movement.</em></h1>
+                    <p class="home-intro">Prepare an intersection, process traffic video, and inspect vehicle trajectories and braking events in one workspace.</p>
+                    <div class="hero-actions">
+                        <a href="/analysis?v=20260908-3">Upload video</a>
+                        <a href="/intersections-page" class="secondary">View intersections</a>
+                    </div>
+                </div>
+                <div class="home-graphic" aria-hidden="true">
+                    <span class="graphic-road"></span>
+                    <span class="graphic-orbit"></span>
+                    <span class="graphic-cross"></span>
+                    <span class="graphic-caption">Mapped motion / 001</span>
+                </div>
+            </section>
 
+            <section aria-labelledby="workflowTitle">
+                <div class="workflow-heading">
+                    <h2 id="workflowTitle">The workflow</h2>
+                    <span>Set up → Process → Review</span>
+                </div>
                 <div class="workflow-steps" aria-label="TrackerMALT workflow">
                     <div class="workflow-step">
                         <span class="workflow-step-label">1 · Required once</span>
@@ -60,11 +78,7 @@
                     </div>
                 </div>
 
-                <div class="home-shortcuts">
-                    <a href="/geotiff-page">Set up a new intersection</a>
-                    <a href="/analysis?v=20260908-3" class="secondary">Upload for a configured intersection</a>
-                </div>
-            </div>
+            </section>
         </main>
 
         <footer>TrackerMALT collaborative research platform</footer>

@@ -12,7 +12,8 @@
 .event-table-wrapper tr.event-source-cotracker:hover{background:#d7eaff}.event-table-wrapper tr.event-source-box:hover{background:#ffedb3}
 .event-table-wrapper tr.event-row-selected.event-source-cotracker{background:#cce5ff}.event-table-wrapper tr.event-row-selected.event-source-box{background:#ffe9a3}
 .event-table-wrapper tr.event-row-selected{box-shadow:inset 3px 0 var(--navy)}
-</style></head><body class="tracks-page"><div class="app-shell"><div id="nav-container"></div><main>
+</style>    <link rel="stylesheet" href="/static/css/dorfic.css?v=20261226">
+</head><body class="tracks-page"><div class="app-shell"><div id="nav-container"></div><main>
 <div class="tracks-title"><h1 class="page-title">Tracks Viewer</h1><span id="tvStatus" class="viewer-status">No data loaded</span></div>
 <section class="tracks-shell"><div class="visual-column">
 <section class="visual-panel"><div class="panel-title"><h2>Processed Video</h2><span id="tvVideoStatus" class="panel-detail">No video selected</span></div><div class="media-stage"><div id="tvVideoPlaceholder" class="media-placeholder">Select a video or open a braking event.</div><video id="tvVideoPlayer" preload="metadata"></video><canvas id="tvVideoHighlight" aria-hidden="true"></canvas></div><div class="playback-bar"><button id="tvVideoPlayButton" disabled>Play</button><button id="tvVideoPauseButton" class="button-secondary" disabled>Pause</button><input id="tvVideoTimeline" type="range" min="0" max="1000" value="0" disabled aria-label="Video position"><span id="tvVideoTime" class="playback-time">00:00 / 00:00</span></div></section>

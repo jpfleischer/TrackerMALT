@@ -7,6 +7,7 @@
     <title>Video Upload - TrackerMALT</title>
     <link rel="stylesheet" href="/static/css/style.css?v=20261223-job-progress">
     <style>
+        .analysis-page .app-shell { width: calc(100% - 32px); }
         .analysis-status { margin-top: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 4px; background: #f8fafc; }
         .analysis-status:empty { display: none; }
         .upload-guidance { margin: 0 0 12px; font-size: 12px; line-height: 1.4; }
@@ -42,9 +43,10 @@
         .job-section h3 { margin: 0 0 12px; color: var(--navy); font-size: 15px; }
         .jobs-heading .button-secondary { width: auto; margin: 0; }
     </style>
+    <link rel="stylesheet" href="/static/css/dorfic.css?v=20261226">
 </head>
 
-<body>
+<body class="analysis-page">
     <div class="app-shell">
         <div id="nav-container"></div>
 
